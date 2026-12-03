@@ -28,16 +28,35 @@ try {
     if ($fileVersion -ne "$version.0") { throw "Unexpected executable version: $fileVersion" }
 
     $dependencies = Get-Content -LiteralPath (Join-Path $publish 'VoiceChange.deps.json') -Raw | ConvertFrom-Json -AsHashtable
+    $coreLicense = $null
     foreach ($pack in @('Microsoft.NETCore.App.Runtime.win-x64', 'Microsoft.WindowsDesktop.App.Runtime.win-x64')) {
         $entry = $dependencies.libraries.Keys | Where-Object { $_ -like "runtimepack.$pack/*" } | Select-Object -First 1
         if (!$entry) { throw "Could not identify the version of runtime pack $pack." }
         $runtimeVersion = ($entry -split '/', 2)[1]
         $packDirectory = Join-Path $restore $pack.ToLowerInvariant() $runtimeVersion
-        $license = Get-ChildItem -LiteralPath $packDirectory -File | Where-Object { $_.Name -match '^licen[cs]e(?:\..+)?$' } | Select-Object -First 1
-        $notices = Get-ChildItem -LiteralPath $packDirectory -File | Where-Object { $_.Name -match '^third[-_ ]?party[-_ ]?notices?(?:\..+)?$' } | Select-Object -First 1
-        if (!$license -or !$notices) { throw "Missing license or third-party notices for $pack." }
+        $packFiles = Get-ChildItem -LiteralPath $packDirectory -File -Recurse
+        $license = $packFiles | Where-Object { $_.Name -match '^licen[cs]e(?:\..+)?$' } | Select-Object -First 1
+        $notices = $packFiles | Where-Object { $_.Name -match '^third[-_ ]?party[-_ ]?notices?(?:\..+)?$' } | Select-Object -First 1
         $noticesDirectory = [System.IO.Directory]::CreateDirectory((Join-Path $publish 'licenses' $pack)).FullName
-        Copy-Item -LiteralPath @($license.FullName, $notices.FullName) -Destination $noticesDirectory
+        if ($pack -like 'Microsoft.NETCore.*') {
+            if (!$license -or !$notices) { throw "Missing license or third-party notices for $pack." }
+            $coreLicense = $license.FullName
+        }
+        if ($license) { Copy-Item -LiteralPath $license.FullName -Destination $noticesDirectory }
+        if ($notices) { Copy-Item -LiteralPath $notices.FullName -Destination $noticesDirectory }
+
+        # Windows Desktop runtime packs can omit notices that their upstream source distributions provide.
+        if (!$license -or !$notices) {
+            if ($runtimeVersion -cnotmatch '^\d+\.\d+\.\d+$') { throw "Unexpected runtime version: $runtimeVersion" }
+            $tag = "v$runtimeVersion"
+            Copy-Item -LiteralPath $coreLicense -Destination (Join-Path $noticesDirectory 'DOTNET-LIBRARY-LICENSE.txt')
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/dotnet/windowsdesktop/$tag/LICENSE" `
+                -OutFile (Join-Path $noticesDirectory 'MIT-LICENSE.txt')
+            foreach ($component in @('wpf', 'winforms')) {
+                Invoke-WebRequest -Uri "https://raw.githubusercontent.com/dotnet/$component/$tag/THIRD-PARTY-NOTICES.TXT" `
+                    -OutFile (Join-Path $noticesDirectory "$component-THIRD-PARTY-NOTICES.txt")
+            }
+        }
     }
 
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../README.md') -Destination (Join-Path $publish 'README.md')
