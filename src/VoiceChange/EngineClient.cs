@@ -1,0 +1,183 @@
+using System.Globalization;
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace VoiceChange;
+
+internal sealed class EngineClient : IDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        NumberHandling = JsonNumberHandling.AllowReadingFromString
+    };
+
+    private readonly HttpClient client;
+
+    public EngineClient(int port, HttpMessageHandler? handler = null)
+    {
+        client = new HttpClient(handler ?? new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
+        {
+            BaseAddress = new Uri($"http://127.0.0.1:{port}/"),
+            Timeout = TimeSpan.FromSeconds(45)
+        };
+    }
+
+    public async Task<EngineInfo> GetInfoAsync()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        using var response = await client.GetAsync("info", deadline.Token);
+        return ReadInfo(await ReadResponseAsync(response, deadline.Token));
+    }
+
+    public async Task SetModelAsync(int slot)
+    {
+        var info = ReadInfo(await SetAsync("modelSlotIndex", slot));
+        if (info.SelectedSlot != slot || !info.PipelineReady)
+        {
+            throw new InvalidDataException("������ ĳ���͸� �ҷ����� ���߽��ϴ�. VCClient �ܼ��� Ȯ���� �ּ���.");
+        }
+    }
+
+    public async Task ConfigureAudioAsync(AudioDevice input, AudioDevice output, AudioDevice? monitor)
+    {
+        ReadInfo(await SetAsync("enableServerAudio", 1));
+        ReadInfo(await SetAsync("passThrough", "false"));
+        if (input.SampleRate > 0)
+        {
+            ReadInfo(await SetAsync("serverAudioSampleRate", (int)Math.Round(input.SampleRate)));
+        }
+        ReadInfo(await SetAsync("serverInputDeviceId", input.Index));
+        ReadInfo(await SetAsync("serverOutputDeviceId", output.Index));
+        var info = ReadInfo(await SetAsync("serverMonitorDeviceId", monitor?.Index ?? -1));
+        if (info.InputId != input.Index || info.OutputId != output.Index || info.MonitorId != (monitor?.Index ?? -1))
+        {
+            throw new InvalidDataException("������ ������ ����� ��ġ�� �������� ���߽��ϴ�.");
+        }
+    }
+
+    public async Task SetRunningAsync(bool running)
+    {
+        var info = ReadInfo(await SetAsync("serverAudioStated", running ? 1 : 0));
+        if (info.AudioRequested != running)
+        {
+            throw new InvalidDataException("�������� ����� ���� ������ Ȯ���� �� �����ϴ�.");
+        }
+    }
+
+    public async Task<EngineInfo> ImportModelAsync(string path, int slot)
+    {
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        if (extension != ".onnx")
+        {
+            throw new InvalidDataException("RVC ȣȯ ONNX �� ������ ������ �ּ���.");
+        }
+
+        // The engine shares its upload directory across slots. A unique name keeps imports isolated.
+        var name = $"voice-{Guid.NewGuid():N}{extension}";
+        await using var stream = File.OpenRead(path);
+        using var multipart = new MultipartFormDataContent();
+        multipart.Add(new StringContent(name), "filename");
+        multipart.Add(new StreamContent(stream), "file", name);
+        using (var upload = await client.PostAsync("upload_file", multipart))
+        {
+            var result = await ReadResponseAsync(upload);
+            if (result.ValueKind != JsonValueKind.Object || GetString(result, "status") != "OK")
+            {
+                throw new InvalidDataException("VCClient�� �� ������ ���� ���߽��ϴ�.");
+            }
+        }
+
+        var signature = JsonSerializer.Serialize(new
+        {
+            voiceChangerType = "RVC", slot, isSampleMode = false, sampleId = "",
+            files = new[] { new { name, kind = "rvcModel", dir = "" } },
+            @params = new Dictionary<string, string>()
+        });
+        // Some VCClient builds respond with JSON null to a successful manual load.
+        await PostFormAsync("load_model", ("slot", slot.ToString(CultureInfo.InvariantCulture)), ("isHalf", "false"), ("params", signature));
+        var info = await GetInfoAsync();
+        if (!info.Models.Any(model => model.SlotIndex == slot && model.ModelFile.EndsWith(name, StringComparison.Ordinal)))
+        {
+            throw new InvalidDataException("RVC ���� ������� ���߽��ϴ�. VCClient �ֿܼ��� �� ȣȯ���� Ȯ���� �ּ���.");
+        }
+
+        var label = JsonSerializer.Serialize(new { slot, key = "name", val = Path.GetFileNameWithoutExtension(path) });
+        return ReadInfo(await PostFormAsync("update_model_info", ("newData", label)));
+    }
+
+    private Task<JsonElement> SetAsync(string key, int value) => SetAsync(key, value.ToString(CultureInfo.InvariantCulture));
+
+    private Task<JsonElement> SetAsync(string key, string value) => PostFormAsync("update_settings", ("key", key), ("val", value));
+
+    private async Task<JsonElement> PostFormAsync(string route, params (string Key, string Value)[] fields)
+    {
+        using var form = new MultipartFormDataContent();
+        foreach (var field in fields)
+        {
+            form.Add(new StringContent(field.Value), field.Key);
+        }
+        using var response = await client.PostAsync(route, form);
+        return await ReadResponseAsync(response);
+    }
+
+    private static async Task<JsonElement> ReadResponseAsync(HttpResponseMessage response, CancellationToken cancellation = default)
+    {
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellation);
+        using var json = await JsonDocument.ParseAsync(stream, cancellationToken: cancellation);
+        return json.RootElement.Clone();
+    }
+
+    private static EngineInfo ReadInfo(JsonElement json)
+    {
+        if (json.ValueKind != JsonValueKind.Object || GetString(json, "status") != "OK"
+            || !json.TryGetProperty("modelSlots", out var models) || models.ValueKind != JsonValueKind.Array
+            || !json.TryGetProperty("serverAudioStated", out _)
+            || !json.TryGetProperty("serverAudioInputDevices", out _) || !json.TryGetProperty("serverAudioOutputDevices", out _))
+        {
+            throw new InvalidDataException("VCClient v2 ������ �� �Ǵ� ����� ������ ���� �� �����ϴ�.");
+        }
+
+        var slots = models.EnumerateArray()
+            .Where(slot => slot.ValueKind == JsonValueKind.Object && slot.TryGetProperty("slotIndex", out var index)
+                && index.ValueKind == JsonValueKind.Number && index.TryGetInt32(out var slotNumber) && slotNumber >= 0)
+            .Select(slot => slot.Deserialize<ModelSlot>(JsonOptions)!)
+            .ToArray();
+        return new EngineInfo(
+            slots.Where(slot => slot.VoiceChangerType == "RVC" && !string.IsNullOrWhiteSpace(slot.ModelFile)).ToArray(),
+            slots.Where(slot => string.IsNullOrEmpty(slot.VoiceChangerType)).Select(slot => slot.SlotIndex).ToArray(),
+            ReadDevices(json, "serverAudioInputDevices"), ReadDevices(json, "serverAudioOutputDevices"),
+            GetNumber(json, "modelSlotIndex"), json.TryGetProperty("pipelineInfo", out var pipeline) && pipeline.ValueKind == JsonValueKind.Object,
+            GetNumber(json, "serverInputDeviceId"), GetNumber(json, "serverOutputDeviceId"),
+            GetNumber(json, "serverMonitorDeviceId"), GetNumber(json, "serverAudioStated") == 1);
+    }
+
+    private static AudioDevice[] ReadDevices(JsonElement json, string field) =>
+        json.GetProperty(field).Deserialize<AudioDevice[]?>(JsonOptions)?
+            .OrderByDescending(device => device.HostAPI.Contains("WASAPI", StringComparison.OrdinalIgnoreCase))
+            .ThenBy(device => device.Name).ToArray() ?? [];
+
+    private static int GetNumber(JsonElement json, string key) =>
+        json.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number : -1;
+
+    private static string? GetString(JsonElement json, string key) =>
+        json.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    public void Dispose() => client.Dispose();
+}
+
+internal sealed record ModelSlot(int SlotIndex, string? VoiceChangerType, string? Name, string ModelFile)
+{
+    public string Label => string.IsNullOrWhiteSpace(Name) ? $"RVC �� {SlotIndex + 1}" : Name;
+    public string Detail => $"���� {SlotIndex + 1}";
+}
+
+internal sealed record AudioDevice(int Index, string Name, string HostAPI, [property: JsonPropertyName("default_samplerate")] double SampleRate)
+{
+    public string Label => string.IsNullOrWhiteSpace(HostAPI) ? Name : $"{Name} �� {HostAPI}";
+}
+
+internal sealed record EngineInfo(ModelSlot[] Models, int[] FreeSlots, AudioDevice[] InputDevices, AudioDevice[] OutputDevices,
+    int SelectedSlot, bool PipelineReady, int InputId, int OutputId, int MonitorId, bool AudioRequested);
