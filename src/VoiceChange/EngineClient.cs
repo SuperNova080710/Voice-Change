@@ -36,7 +36,7 @@ internal sealed class EngineClient : IDisposable
         var info = ReadInfo(await SetAsync("modelSlotIndex", slot));
         if (info.SelectedSlot != slot || !info.PipelineReady)
         {
-            throw new InvalidDataException("������ ĳ���͸� �ҷ����� ���߽��ϴ�. VCClient �ܼ��� Ȯ���� �ּ���.");
+            throw new InvalidDataException("엔진이 캐릭터를 불러오지 못했습니다. VCClient 콘솔을 확인해 주세요.");
         }
     }
 
@@ -53,7 +53,7 @@ internal sealed class EngineClient : IDisposable
         var info = ReadInfo(await SetAsync("serverMonitorDeviceId", monitor?.Index ?? -1));
         if (info.InputId != input.Index || info.OutputId != output.Index || info.MonitorId != (monitor?.Index ?? -1))
         {
-            throw new InvalidDataException("������ ������ ����� ��ġ�� �������� ���߽��ϴ�.");
+            throw new InvalidDataException("엔진이 선택한 오디오 장치를 적용하지 못했습니다.");
         }
     }
 
@@ -62,7 +62,7 @@ internal sealed class EngineClient : IDisposable
         var info = ReadInfo(await SetAsync("serverAudioStated", running ? 1 : 0));
         if (info.AudioRequested != running)
         {
-            throw new InvalidDataException("�������� ����� ���� ������ Ȯ���� �� �����ϴ�.");
+            throw new InvalidDataException("엔진에서 오디오 상태 변경을 확인할 수 없습니다.");
         }
     }
 
@@ -71,7 +71,7 @@ internal sealed class EngineClient : IDisposable
         var extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension != ".onnx")
         {
-            throw new InvalidDataException("RVC ȣȯ ONNX �� ������ ������ �ּ���.");
+            throw new InvalidDataException("RVC 호환 ONNX 모델 파일을 선택해 주세요.");
         }
 
         // The engine shares its upload directory across slots. A unique name keeps imports isolated.
@@ -85,7 +85,7 @@ internal sealed class EngineClient : IDisposable
             var result = await ReadResponseAsync(upload);
             if (result.ValueKind != JsonValueKind.Object || GetString(result, "status") != "OK")
             {
-                throw new InvalidDataException("VCClient�� �� ������ ���� ���߽��ϴ�.");
+                throw new InvalidDataException("VCClient가 모델 파일을 받지 못했습니다.");
             }
         }
 
@@ -100,7 +100,7 @@ internal sealed class EngineClient : IDisposable
         var info = await GetInfoAsync();
         if (!info.Models.Any(model => model.SlotIndex == slot && model.ModelFile.EndsWith(name, StringComparison.Ordinal)))
         {
-            throw new InvalidDataException("RVC ���� ������� ���߽��ϴ�. VCClient �ֿܼ��� �� ȣȯ���� Ȯ���� �ּ���.");
+            throw new InvalidDataException("RVC 모델을 등록하지 못했습니다. VCClient 콘솔에서 모델 호환성을 확인해 주세요.");
         }
 
         var label = JsonSerializer.Serialize(new { slot, key = "name", val = Path.GetFileNameWithoutExtension(path) });
@@ -137,7 +137,7 @@ internal sealed class EngineClient : IDisposable
             || !json.TryGetProperty("serverAudioStated", out _)
             || !json.TryGetProperty("serverAudioInputDevices", out _) || !json.TryGetProperty("serverAudioOutputDevices", out _))
         {
-            throw new InvalidDataException("VCClient v2 ������ �� �Ǵ� ����� ������ ���� �� �����ϴ�.");
+            throw new InvalidDataException("VCClient v2 엔진의 모델 또는 오디오 정보를 읽을 수 없습니다.");
         }
 
         var slots = models.EnumerateArray()
@@ -170,13 +170,13 @@ internal sealed class EngineClient : IDisposable
 
 internal sealed record ModelSlot(int SlotIndex, string? VoiceChangerType, string? Name, string ModelFile)
 {
-    public string Label => string.IsNullOrWhiteSpace(Name) ? $"RVC �� {SlotIndex + 1}" : Name;
-    public string Detail => $"���� {SlotIndex + 1}";
+    public string Label => string.IsNullOrWhiteSpace(Name) ? $"RVC 모델 {SlotIndex + 1}" : Name;
+    public string Detail => $"슬롯 {SlotIndex + 1}";
 }
 
 internal sealed record AudioDevice(int Index, string Name, string HostAPI, [property: JsonPropertyName("default_samplerate")] double SampleRate)
 {
-    public string Label => string.IsNullOrWhiteSpace(HostAPI) ? Name : $"{Name} �� {HostAPI}";
+    public string Label => string.IsNullOrWhiteSpace(HostAPI) ? Name : $"{Name} · {HostAPI}";
 }
 
 internal sealed record EngineInfo(ModelSlot[] Models, int[] FreeSlots, AudioDevice[] InputDevices, AudioDevice[] OutputDevices,

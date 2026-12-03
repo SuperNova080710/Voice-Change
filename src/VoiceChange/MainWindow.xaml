@@ -63,13 +63,13 @@
             </Grid.ColumnDefinitions>
             <StackPanel VerticalAlignment="Center">
                 <TextBlock Text="Voice Change" FontSize="32" FontWeight="Bold" />
-                <TextBlock Text="ĳ���� ���� ��ȯ" FontSize="14" Foreground="{StaticResource Muted}" />
+                <TextBlock Text="캐릭터 음성 변환" FontSize="14" Foreground="{StaticResource Muted}" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Label Content="���� ��Ʈ" Target="{Binding ElementName=Port}" VerticalAlignment="Center" />
+                <Label Content="엔진 포트" Target="{Binding ElementName=Port}" VerticalAlignment="Center" />
                 <TextBox x:Name="Port" Text="18888" MaxLength="5" Width="62" Margin="6,0,10,0"
                          VerticalContentAlignment="Center" Padding="6,2" />
-                <Button x:Name="ConnectButton" Content="���� ����" Style="{StaticResource Action}" Click="Connect_Click" />
+                <Button x:Name="ConnectButton" Content="엔진 연결" Style="{StaticResource Action}" Click="Connect_Click" />
             </StackPanel>
         </Grid>
 
@@ -86,14 +86,14 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <DockPanel LastChildFill="True" Margin="0,0,0,12">
-                        <Button x:Name="ImportButton" DockPanel.Dock="Right" Content="�� �߰�" Style="{StaticResource Action}"
+                        <Button x:Name="ImportButton" DockPanel.Dock="Right" Content="모델 추가" Style="{StaticResource Action}"
                                 Click="Import_Click" Margin="8,0,0,0" />
-                        <TextBlock Text="ĳ����" FontSize="21" FontWeight="Bold" VerticalAlignment="Center" />
+                        <TextBlock Text="캐릭터" FontSize="21" FontWeight="Bold" VerticalAlignment="Center" />
                     </DockPanel>
                     <TextBlock x:Name="EmptyModels" Grid.Row="1" Margin="10" HorizontalAlignment="Center" VerticalAlignment="Center"
                                TextAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource Muted}" />
                     <ListBox x:Name="Characters" Grid.Row="1" BorderThickness="0" Background="Transparent"
-                             AutomationProperties.Name="ĳ���� ���" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             AutomationProperties.Name="캐릭터 목록" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                              ScrollViewer.VerticalScrollBarVisibility="Auto" SelectionChanged="Character_Changed">
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem">
@@ -137,14 +137,14 @@
             <Border Grid.Column="2" Background="White" CornerRadius="18" Padding="20">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
-                        <TextBlock Text="����� ��ġ" FontSize="21" FontWeight="Bold" Margin="0,0,0,17" />
-                        <TextBlock Text="����ũ" FontWeight="SemiBold" />
-                        <ComboBox x:Name="InputDevice" AutomationProperties.Name="����ũ" SelectionChanged="Device_Changed" />
-                        <TextBlock Text="��ȯ ���� ���" FontWeight="SemiBold" />
-                        <ComboBox x:Name="OutputDevice" AutomationProperties.Name="��ȯ ���� ���" SelectionChanged="Device_Changed" />
-                        <TextBlock Text="���� �̸� ���" FontWeight="SemiBold" />
-                        <ComboBox x:Name="MonitorDevice" AutomationProperties.Name="���� �̸� ���" SelectionChanged="Device_Changed" />
-                        <TextBlock Text="ó�� ����� ���� ��¿� ������� �����ϰ� ��ȯ�� ������ Ȯ���ϼ���."
+                        <TextBlock Text="오디오 장치" FontSize="21" FontWeight="Bold" Margin="0,0,0,17" />
+                        <TextBlock Text="마이크" FontWeight="SemiBold" />
+                        <ComboBox x:Name="InputDevice" AutomationProperties.Name="마이크" SelectionChanged="Device_Changed" />
+                        <TextBlock Text="변환 음성 출력" FontWeight="SemiBold" />
+                        <ComboBox x:Name="OutputDevice" AutomationProperties.Name="변환 음성 출력" SelectionChanged="Device_Changed" />
+                        <TextBlock Text="별도 미리 듣기" FontWeight="SemiBold" />
+                        <ComboBox x:Name="MonitorDevice" AutomationProperties.Name="별도 미리 듣기" SelectionChanged="Device_Changed" />
+                        <TextBlock Text="처음 사용할 때는 출력에 헤드폰을 선택하고 변환된 음성을 확인하세요."
                                    Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
                     </StackPanel>
                 </ScrollViewer>
@@ -162,7 +162,7 @@
                     <TextBlock x:Name="StatusDetail" Foreground="#DAD4ED" TextWrapping="Wrap" Margin="0,3,0,0"
                                AutomationProperties.LiveSetting="Polite" />
                 </StackPanel>
-                <Button x:Name="ToggleButton" Content="���� ����" Grid.Column="1" MinWidth="116" VerticalAlignment="Center"
+                <Button x:Name="ToggleButton" Content="변조 시작" Grid.Column="1" MinWidth="116" VerticalAlignment="Center"
                         Style="{StaticResource Action}" Background="#CBBEFF" Foreground="#25233D" Click="Toggle_Click" />
             </Grid>
         </Border>
