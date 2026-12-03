@@ -1,8 +1,14 @@
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net.Http;
+using System.Reflection;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using Microsoft.Win32;
 
 namespace VoiceChange;
@@ -10,8 +16,16 @@ namespace VoiceChange;
 public partial class MainWindow : Window
 {
     private static readonly AudioDevice MonitorOff = new(-1, "사용 안 함", "", 0);
+    private static readonly Brush ConnectedColor = Brushes.SeaGreen;
+    private static readonly Brush DisconnectedColor = Brushes.SlateGray;
+    private static readonly Brush StartColor = new SolidColorBrush(Color.FromRgb(0xCB, 0xBE, 0xFF));
+    private const string EngineDownloadUrl = "https://github.com/w-okada/voice-changer/blob/master/README_en.md";
 
     private readonly Func<int, EngineClient> createEngine;
+    private readonly bool saveSettings;
+    private UserSettings settings;
+    private CancellationTokenSource? engineWait;
+    private Process? engineProcess;
     private EngineClient? engine;
     private EngineInfo? engineInfo;
     private bool busy;
@@ -20,53 +34,228 @@ public partial class MainWindow : Window
     private bool stopUnconfirmed;
     private bool closing;
 
-    public MainWindow() : this(port => new EngineClient(port)) { }
+    public MainWindow() : this(port => new EngineClient(port), UserSettings.Read(), saveSettings: true)
+    {
+        Loaded += AutoConnect;
+    }
 
-    internal MainWindow(Func<int, EngineClient> createEngine)
+    internal MainWindow(Func<int, EngineClient> createEngine) : this(createEngine, new UserSettings(), saveSettings: false) { }
+
+    private MainWindow(Func<int, EngineClient> createEngine, UserSettings settings, bool saveSettings)
     {
         this.createEngine = createEngine;
+        this.settings = settings;
+        this.saveSettings = saveSettings;
         InitializeComponent();
-        SetStatus("엔진 연결 대기 중", "VCClient v2를 실행한 다음 엔진 연결을 눌러 주세요.");
+        Port.Text = (settings.Port is >= 1 and <= 65535 ? settings.Port : 18888).ToString(CultureInfo.InvariantCulture);
+        var version = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        VersionLabel.Text = string.IsNullOrWhiteSpace(version) ? "" : $"v{version.Split('+')[0]}";
+        SetOfflineStatus();
         UpdateControls();
     }
 
-    private async void Connect_Click(object sender, RoutedEventArgs e)
+    private async void AutoConnect(object sender, RoutedEventArgs e)
     {
-        if (!int.TryParse(Port.Text, out var port) || port is < 1 or > 65535)
+        Loaded -= AutoConnect;
+        await RunAsync("실행 중인 VCClient 확인 중", async () =>
         {
-            SetStatus("포트를 확인해 주세요", "1부터 65535까지의 포트 번호를 입력하세요.");
+            try
+            {
+                await ConnectAsync(GetPort());
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidDataException or JsonException)
+            {
+                SetOfflineStatus();
+            }
+        });
+    }
+
+    private async void Connect_Click(object sender, RoutedEventArgs e) => await RunAsync("엔진 연결 중", async () =>
+    {
+        try
+        {
+            await ConnectAsync(GetPort());
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            engine?.Dispose();
+            engine = null;
+            ApplyInfo(null);
+            SetupPanel.Visibility = Visibility.Visible;
+            throw;
+        }
+    });
+
+    private int GetPort()
+    {
+        if (int.TryParse(Port.Text, out var port) && port is >= 1 and <= 65535)
+        {
+            return port;
+        }
+
+        AdvancedSetup.IsExpanded = true;
+        throw new InvalidDataException("HTTP 포트에 1부터 65535까지의 숫자를 입력해 주세요.");
+    }
+
+    private async Task ConnectAsync(int port, CancellationToken cancellation = default)
+    {
+        var next = createEngine(port);
+        EngineInfo info;
+        try
+        {
+            info = await next.GetInfoAsync(cancellation);
+        }
+        catch
+        {
+            next.Dispose();
+            throw;
+        }
+
+        engine?.Dispose();
+        engine = next;
+        var keepSetupOpen = engineInfo is not null && SetupPanel.Visibility == Visibility.Visible;
+        ApplyInfo(info);
+        settings = settings with { Port = port };
+        PersistSettings();
+        if (!keepSetupOpen)
+        {
+            SetupPanel.Visibility = Visibility.Collapsed;
+        }
+        if (info.AudioRequested)
+        {
+            SetStatus("VCClient에서 이미 변조 중", "VCClient에서 먼저 중지한 뒤 연결 설정에서 장치를 새로고침하세요.");
+        }
+        else
+        {
+            SetReadyStatus();
+        }
+    }
+
+    private void SetupToggle_Click(object sender, RoutedEventArgs e)
+    {
+        SetupPanel.Visibility = SetupPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        UpdateControls();
+    }
+
+    private void DownloadEngine_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(EngineDownloadUrl) { UseShellExecute = true });
+        }
+        catch (Win32Exception)
+        {
+            SetStatus("VCClient 안내를 열 수 없습니다", "브라우저에서 w-okada/voice-changer GitHub 저장소를 열어 주세요.");
+        }
+    }
+
+    private void ChooseEngine_Click(object sender, RoutedEventArgs e)
+    {
+        if (ChooseLauncher() is not null)
+        {
+            SetStatus("VCClient 실행 파일 선택됨", "VCClient 실행을 누르면 엔진이 시작됩니다.");
+        }
+    }
+
+    private string? ChooseLauncher()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "VCClient 폴더의 start_http.bat 선택",
+            Filter = "VCClient HTTP 실행 파일 (start_http.bat)|start_http.bat",
+            CheckFileExists = true
+        };
+        if (dialog.ShowDialog(this) != true)
+        {
+            return null;
+        }
+
+        if (!string.Equals(Path.GetFileName(dialog.FileName), "start_http.bat", StringComparison.OrdinalIgnoreCase)
+            || dialog.FileName.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            SetStatus("실행 파일을 확인해 주세요", "이 PC에 압축을 푼 VCClient 폴더에서 start_http.bat을 선택하세요.");
+            return null;
+        }
+
+        settings = settings with { EngineLauncher = dialog.FileName };
+        PersistSettings();
+        UpdateControls();
+        return dialog.FileName;
+    }
+
+    private async void LaunchEngine_Click(object sender, RoutedEventArgs e)
+    {
+        var launcher = settings.EngineLauncher;
+        if (string.IsNullOrWhiteSpace(launcher) || !Path.IsPathFullyQualified(launcher) || !File.Exists(launcher)
+            || !string.Equals(Path.GetFileName(launcher), "start_http.bat", StringComparison.OrdinalIgnoreCase)
+            || launcher.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            launcher = ChooseLauncher();
+        }
+        if (launcher is null)
+        {
             return;
         }
 
-        await RunAsync("엔진 연결 중", async () =>
+        using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(36));
+        engineWait = wait;
+        await RunAsync("VCClient 시작 대기 중", async () =>
         {
-            var next = createEngine(port);
-            EngineInfo info;
+            var port = GetPort();
             try
             {
-                info = await next.GetInfoAsync();
-            }
-            catch
-            {
-                next.Dispose();
-                engine?.Dispose();
-                engine = null;
-                ApplyInfo(null);
-                throw;
-            }
+                try
+                {
+                    await ConnectAsync(port, wait.Token);
+                    return;
+                }
+                catch (HttpRequestException) { }
+                catch (OperationCanceledException) when (!wait.IsCancellationRequested) { }
 
-            engine?.Dispose();
-            engine = next;
-            ApplyInfo(info);
-            if (info.AudioRequested)
-            {
-                SetStatus("VCClient에서 오디오 사용 중", "VCClient에서 기존 변조를 중지한 다음 이 앱에서 새로고침을 눌러 주세요.");
+                if (engineProcess is null || engineProcess.HasExited)
+                {
+                    engineProcess?.Dispose();
+                    engineProcess = Process.Start(new ProcessStartInfo(launcher)
+                    {
+                        WorkingDirectory = Path.GetDirectoryName(launcher)!,
+                        UseShellExecute = true,
+                        WindowStyle = ProcessWindowStyle.Minimized
+                    });
+                }
+
+                while (true)
+                {
+                    try
+                    {
+                        await Task.Delay(850, wait.Token);
+                        await ConnectAsync(port, wait.Token);
+                        break;
+                    }
+                    catch (HttpRequestException) when (!wait.IsCancellationRequested) { }
+                    catch (OperationCanceledException) when (!wait.IsCancellationRequested) { }
+                }
             }
-            else
+            catch (OperationCanceledException) when (wait.IsCancellationRequested)
             {
-                SetReadyStatus();
+                SetStatus("연결 대기 종료", "VCClient가 준비되면 연결 확인을 눌러 주세요. 최초 실행은 더 오래 걸릴 수 있습니다.");
+            }
+            catch (Win32Exception)
+            {
+                SetStatus("VCClient를 실행할 수 없습니다", "압축이 모두 풀렸는지 확인한 뒤 실행 파일을 다시 선택해 주세요.");
             }
         });
+        engineWait = null;
+        UpdateControls();
+    }
+
+    private void CancelWait_Click(object sender, RoutedEventArgs e) => engineWait?.Cancel();
+
+    private void PersistSettings()
+    {
+        if (saveSettings)
+        {
+            settings.TrySave();
+        }
     }
 
     private async void Import_Click(object sender, RoutedEventArgs e)
@@ -97,8 +286,28 @@ public partial class MainWindow : Window
         });
     }
 
-    private async void Toggle_Click(object sender, RoutedEventArgs e)
+    private async void Toggle_Click(object sender, RoutedEventArgs e) => await ToggleAsync();
+
+    protected override async void OnPreviewKeyDown(KeyEventArgs e)
     {
+        base.OnPreviewKeyDown(e);
+        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control && ToggleButton.IsEnabled)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat)
+            {
+                await ToggleAsync();
+            }
+        }
+    }
+
+    private async Task ToggleAsync()
+    {
+        if (busy)
+        {
+            return;
+        }
+
         if (ownsAudio)
         {
             await RunAsync("변조 중지 중", async () =>
@@ -154,6 +363,10 @@ public partial class MainWindow : Window
                 SetActiveStatus(model);
             });
         }
+        else if (engineInfo is { AudioRequested: false })
+        {
+            SetReadyStatus();
+        }
         UpdateControls();
     }
 
@@ -161,6 +374,10 @@ public partial class MainWindow : Window
     {
         if (!refreshingSelections && !busy && StatusTitle is not null)
         {
+            if (engineInfo is { AudioRequested: false } && !ownsAudio)
+            {
+                SetReadyStatus();
+            }
             UpdateControls();
         }
     }
@@ -245,15 +462,33 @@ public partial class MainWindow : Window
         }
     }
 
+    private void SetOfflineStatus() => SetStatus("VCClient 연결이 필요합니다", "VCClient를 실행하면 캐릭터와 오디오 장치를 선택할 수 있습니다.");
+
     private void SetReadyStatus()
     {
-        SetStatus("엔진 연결됨", engineInfo?.Models.Length > 0
-            ? "캐릭터, 마이크, 출력 장치를 선택하고 변조를 시작하세요."
-            : "모델 추가를 눌러 원하는 캐릭터의 RVC ONNX 모델을 등록하세요.");
+        if (engineInfo?.Models.Length is not > 0)
+        {
+            SetStatus("캐릭터 모델을 추가하세요", "모델 추가에서 원하는 캐릭터의 RVC ONNX 파일을 선택하세요.");
+        }
+        else if (InputDevice.SelectedItem is not AudioDevice || OutputDevice.SelectedItem is not AudioDevice)
+        {
+            SetStatus("오디오 장치를 선택하세요", "마이크와 변조 음성을 들을 헤드폰을 선택하세요.");
+        }
+        else if (HasDuplicateOutput())
+        {
+            SetStatus("출력 장치가 겹칩니다", "별도 미리 듣기를 끄거나 다른 장치를 선택하세요.");
+        }
+        else
+        {
+            SetStatus("변조 준비 완료", "변조 시작을 누르거나 Ctrl + Enter를 누르세요.");
+        }
     }
 
-    private void SetActiveStatus(ModelSlot model) => SetStatus($"{model.Label} · 변조 시작 요청됨",
-        "말을 해서 출력 장치를 확인하세요. 소리가 들리지 않으면 VCClient 콘솔을 확인해 주세요.");
+    private bool HasDuplicateOutput() => OutputDevice.SelectedItem is AudioDevice output
+        && MonitorDevice.SelectedItem is AudioDevice monitor && monitor.Index == output.Index;
+
+    private void SetActiveStatus(ModelSlot model) => SetStatus($"변조 켜짐 · {model.Label}",
+        "말해 보세요. 목록에서 캐릭터를 바꾸거나 Ctrl + Enter로 중지할 수 있습니다.");
 
     private void SetStatus(string title, string detail)
     {
@@ -266,17 +501,34 @@ public partial class MainWindow : Window
         var connected = engineInfo is not null;
         var externalAudio = !ownsAudio && engineInfo?.AudioRequested == true;
         var canConfigure = connected && !busy && !ownsAudio && !externalAudio;
+        EngineDot.Fill = connected ? ConnectedColor : DisconnectedColor;
+        EngineState.Text = connected ? "엔진 연결됨" : "엔진 연결 안 됨";
+        SetupToggle.Content = SetupPanel.Visibility == Visibility.Visible ? "설정 접기" : "연결 설정";
+        SetupToggle.IsEnabled = !busy;
+        SetupHint.Text = connected ? "포트를 변경하거나 장치 목록을 다시 불러올 수 있습니다."
+            : "VCClient를 처음 사용한다면 패키지를 받아 압축을 푼 뒤, 실행 버튼에서 start_http.bat을 선택하세요.";
         Port.IsEnabled = !busy && !ownsAudio;
         ConnectButton.IsEnabled = Port.IsEnabled;
-        ConnectButton.Content = connected ? "새로고침" : "엔진 연결";
+        ConnectButton.Content = connected ? "장치 새로고침" : "연결 확인";
+        DownloadEngine.IsEnabled = LaunchEngine.IsEnabled = ChooseEngine.IsEnabled = Port.IsEnabled;
+        CancelWait.Visibility = busy && engineWait is not null ? Visibility.Visible : Visibility.Collapsed;
+        BusyProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         ImportButton.IsEnabled = canConfigure && engineInfo!.FreeSlots.Length > 0;
         Characters.IsEnabled = connected && !busy && !externalAudio && !stopUnconfirmed;
         InputDevice.IsEnabled = OutputDevice.IsEnabled = MonitorDevice.IsEnabled = canConfigure;
-        EmptyModels.Text = connected ? "등록된 RVC 캐릭터가 없습니다." : "엔진에 연결하면 캐릭터 목록이 표시됩니다.";
-        EmptyModels.Visibility = Characters.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ModelCount.Text = connected ? $"등록된 캐릭터 {Characters.Items.Count}개" : "RVC 음성 모델";
+        EmptyModelTitle.Text = connected ? "아직 캐릭터가 없습니다" : "엔진에 연결해 주세요";
+        EmptyModels.Text = connected ? "모델 추가에서 사용할 캐릭터의 ONNX 파일을 선택하세요."
+            : "VCClient에 연결하면 등록된 캐릭터를 여기에서 고를 수 있습니다.";
+        EmptyModelPanel.Visibility = Characters.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        Characters.Visibility = Characters.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AudioGuide.Text = !connected ? "엔진에 연결하면 이 PC의 마이크와 출력 장치가 표시됩니다."
+            : HasDuplicateOutput() ? "출력과 별도 미리 듣기에 서로 다른 장치를 선택하세요."
+            : "출력을 헤드폰으로 설정하면 변조된 음성을 바로 들을 수 있습니다.";
         ToggleButton.Content = ownsAudio ? "변조 중지" : "변조 시작";
+        ToggleButton.Background = ownsAudio ? Brushes.MistyRose : StartColor;
         ToggleButton.IsEnabled = !busy && (ownsAudio || (canConfigure && Characters.SelectedItem is ModelSlot
-            && InputDevice.SelectedItem is AudioDevice && OutputDevice.SelectedItem is AudioDevice));
+            && InputDevice.SelectedItem is AudioDevice && OutputDevice.SelectedItem is AudioDevice && !HasDuplicateOutput()));
     }
 
     protected override async void OnClosing(CancelEventArgs e)
@@ -292,6 +544,7 @@ public partial class MainWindow : Window
             e.Cancel = true;
             if (busy)
             {
+                engineWait?.Cancel();
                 return;
             }
 
@@ -309,6 +562,7 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         engine?.Dispose();
+        engineProcess?.Dispose();
         base.OnClosed(e);
     }
 }

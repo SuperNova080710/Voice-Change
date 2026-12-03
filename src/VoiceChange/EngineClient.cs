@@ -24,9 +24,10 @@ internal sealed class EngineClient : IDisposable
         };
     }
 
-    public async Task<EngineInfo> GetInfoAsync()
+    public async Task<EngineInfo> GetInfoAsync(CancellationToken cancellation = default)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromSeconds(4));
         using var response = await client.GetAsync("info", deadline.Token);
         return ReadInfo(await ReadResponseAsync(response, deadline.Token));
     }
