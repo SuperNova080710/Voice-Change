@@ -222,7 +222,7 @@
                                                 <ContextMenu Placement="Bottom" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
                                                     <MenuItem Header="미리 듣기 파일 선택" Click="ChoosePreview_Click" />
                                                     <MenuItem Header="AI 모델 연결" Click="LinkModel_Click" />
-                                                    <MenuItem Header="AI 모델 연결 해제" Click="UnlinkModel_Click" IsEnabled="{Binding HasModel}" />
+                                                    <MenuItem Header="AI 모델 연결 해제" Click="UnlinkModel_Click" IsEnabled="{Binding HasManualModel}" />
                                                 </ContextMenu>
                                             </Button.ContextMenu>
                                         </Button>

@@ -175,11 +175,13 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (card.Configuration.Model is { } model)
+        var model = card.Configuration.Model;
+        var packagedModel = model is null ? card.PackagedModel : null;
+        if (model is not null || packagedModel is not null)
         {
             StopLocal();
             ShowReady();
-            new RvcWindow(card.Preset.Title, model, microphone.Label, destination.Label, IsCableMode) { Owner = this }.ShowDialog();
+            new RvcWindow(card.Preset.Title, model, microphone.Label, destination.Label, IsCableMode, packagedModel) { Owner = this }.ShowDialog();
             return;
         }
 
@@ -522,7 +524,16 @@ internal sealed class VoiceCard(VoicePreset preset, ImageSource portrait) : INot
     public VoicePreset Preset { get; } = preset;
     public ImageSource Portrait { get; } = portrait;
     public event PropertyChangedEventHandler? PropertyChanged;
-    public bool HasModel => Configuration.Model is not null;
+    public bool HasManualModel => Configuration.Model is not null;
+    public bool HasModel => HasManualModel || PackagedModel is not null;
+    public string? PackagedModel
+    {
+        get
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "Models", $"{Preset.Id}.onnx");
+            return File.Exists(path) ? path : null;
+        }
+    }
 
     public CharacterVoiceSettings Configuration
     {
@@ -530,6 +541,7 @@ internal sealed class VoiceCard(VoicePreset preset, ImageSource portrait) : INot
         set
         {
             configuration = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasManualModel)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasModel)));
         }
     }

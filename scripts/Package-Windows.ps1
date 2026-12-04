@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot '../artifacts')
+    [string] $OutputDirectory = (Join-Path $PSScriptRoot '../artifacts'),
+    [string] $ModelDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -73,6 +74,18 @@ try {
 
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../README.md') -Destination (Join-Path $docs 'README.md')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../licenses/NAudio.txt') -Destination (Join-Path $docs 'licenses/NAudio.txt')
+    if ($ModelDirectory) {
+        $models = @(Get-ChildItem -LiteralPath $ModelDirectory -File | Where-Object { $_.Name -cmatch '^[a-z0-9-]+\.onnx$' })
+        if ($models.Count -eq 0) { throw 'ModelDirectory must contain at least one character-named ONNX model.' }
+        $modelOutput = [System.IO.Directory]::CreateDirectory((Join-Path $bundle 'Models')).FullName
+        foreach ($model in $models) {
+            Copy-Item -LiteralPath $model.FullName -Destination $modelOutput
+        }
+        $notices = Get-ChildItem -LiteralPath $ModelDirectory -File -Filter '*.txt'
+        foreach ($notice in $notices) {
+            Copy-Item -LiteralPath $notice.FullName -Destination $modelOutput
+        }
+    }
     $zipName = "VoiceChange-v$version-windows-x64.zip"
     $temporaryZip = Join-Path $work.FullName $zipName
     [System.IO.Compression.ZipFile]::CreateFromDirectory($bundle, $temporaryZip,

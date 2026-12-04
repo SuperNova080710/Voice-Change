@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -78,6 +79,35 @@ internal sealed class EngineClient : IDisposable
         // The engine shares its upload directory across slots. A unique name keeps imports isolated.
         var name = $"voice-{Guid.NewGuid():N}{extension}";
         await using var stream = File.OpenRead(path);
+        return await ImportModelAsync(stream, slot, name, Path.GetFileNameWithoutExtension(path));
+    }
+
+    public async Task<(EngineInfo Info, RvcModelLink Link)> PreparePackagedModelAsync(string path, string label)
+    {
+        await using var file = File.OpenRead(path);
+        if (file.Length == 0) throw new InvalidDataException("동봉된 AI 모델 파일이 비어 있습니다.");
+
+        var hash = Convert.ToHexString(await SHA256.HashDataAsync(file)).ToLowerInvariant();
+        var name = $"voice-preset-{hash}.onnx";
+        var info = await GetInfoAsync();
+        if (info.AudioRequested)
+            throw new InvalidDataException("VCClient에서 기존 변조를 중지한 뒤 다시 연결하세요.");
+
+        var model = info.Models.FirstOrDefault(candidate => Path.GetFileName(candidate.ModelFile) == name);
+        if (model is not null) return (info, new(model.SlotIndex, model.ModelFile));
+
+        var slot = info.FreeSlots.FirstOrDefault(-1);
+        if (slot < 0) throw new InvalidDataException("VCClient에 동봉 모델을 등록할 빈 슬롯이 없습니다.");
+
+        file.Position = 0;
+        info = await ImportModelAsync(file, slot, name, label);
+        model = info.Models.FirstOrDefault(candidate => candidate.SlotIndex == slot && Path.GetFileName(candidate.ModelFile) == name)
+            ?? throw new InvalidDataException("VCClient가 등록한 캐릭터 모델을 찾을 수 없습니다.");
+        return (info, new(model.SlotIndex, model.ModelFile));
+    }
+
+    private async Task<EngineInfo> ImportModelAsync(Stream stream, int slot, string name, string label)
+    {
         using var multipart = new MultipartFormDataContent();
         multipart.Add(new StringContent(name), "filename");
         multipart.Add(new StreamContent(stream), "file", name);
@@ -90,6 +120,10 @@ internal sealed class EngineClient : IDisposable
             }
         }
 
+        var available = await GetInfoAsync();
+        if (available.AudioRequested || !available.FreeSlots.Contains(slot))
+            throw new InvalidDataException("변조가 시작됐거나 모델 슬롯이 사용 중입니다. 장치를 새로고침하고 다시 시도하세요.");
+
         var signature = JsonSerializer.Serialize(new
         {
             voiceChangerType = "RVC", slot, isSampleMode = false, sampleId = "",
@@ -99,13 +133,13 @@ internal sealed class EngineClient : IDisposable
         // Some VCClient builds respond with JSON null to a successful manual load.
         await PostFormAsync("load_model", ("slot", slot.ToString(CultureInfo.InvariantCulture)), ("isHalf", "false"), ("params", signature));
         var info = await GetInfoAsync();
-        if (!info.Models.Any(model => model.SlotIndex == slot && model.ModelFile.EndsWith(name, StringComparison.Ordinal)))
+        if (!info.Models.Any(model => model.SlotIndex == slot && Path.GetFileName(model.ModelFile) == name))
         {
             throw new InvalidDataException("RVC 모델을 등록하지 못했습니다. VCClient 콘솔에서 모델 호환성을 확인해 주세요.");
         }
 
-        var label = JsonSerializer.Serialize(new { slot, key = "name", val = Path.GetFileNameWithoutExtension(path) });
-        return ReadInfo(await PostFormAsync("update_model_info", ("newData", label)));
+        var modelName = JsonSerializer.Serialize(new { slot, key = "name", val = label });
+        return ReadInfo(await PostFormAsync("update_model_info", ("newData", modelName)));
     }
 
     private Task<JsonElement> SetAsync(string key, int value) => SetAsync(key, value.ToString(CultureInfo.InvariantCulture));

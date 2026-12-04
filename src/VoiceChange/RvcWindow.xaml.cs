@@ -52,9 +52,9 @@ public partial class RvcWindow : Window
         UpdateControls();
     }
 
-    internal RvcWindow(string name, RvcModelLink link, string inputLabel, string outputLabel, bool cableMode) : this(name, link)
+    internal RvcWindow(string name, RvcModelLink? link, string inputLabel, string outputLabel, bool cableMode, string? packagedModel = null) : this(name, link)
     {
-        playback = new(inputLabel, outputLabel, cableMode);
+        playback = new(inputLabel, outputLabel, cableMode, packagedModel);
         UpdateControls();
     }
 
@@ -77,35 +77,67 @@ public partial class RvcWindow : Window
     private async void AutoConnect(object sender, RoutedEventArgs e)
     {
         Loaded -= AutoConnect;
+        if (playback is not null && GetSavedLauncher() is { } launcher)
+        {
+            await ConnectOrLaunchAsync(launcher, automatic: true);
+            return;
+        }
+
+        var connected = false;
         await RunAsync("실행 중인 VCClient 확인 중", async () =>
         {
             try
             {
                 await ConnectAsync(GetPort());
+                connected = true;
             }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidDataException or JsonException)
             {
                 SetOfflineStatus();
             }
         });
-        if (playback is not null && ToggleButton.IsEnabled) await ToggleAsync();
+        if (connected) await StartCharacterAsync();
     }
 
-    private async void Connect_Click(object sender, RoutedEventArgs e) => await RunAsync("엔진 연결 중", async () =>
+    private async void Connect_Click(object sender, RoutedEventArgs e)
     {
-        try
+        var startAfterConnect = engineInfo is null;
+        var connected = false;
+        await RunAsync("엔진 연결 중", async () =>
         {
-            await ConnectAsync(GetPort());
-        }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+            try
+            {
+                await ConnectAsync(GetPort());
+                connected = true;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+            {
+                engine?.Dispose();
+                engine = null;
+                ApplyInfo(null);
+                SetupPanel.Visibility = Visibility.Visible;
+                throw;
+            }
+        });
+        if (connected && startAfterConnect) await StartCharacterAsync();
+    }
+
+    private async Task StartCharacterAsync()
+    {
+        if (playback is null || engine is null || engineInfo is not { AudioRequested: false }) return;
+        if (selectedLink is null && playback.PackagedModel is { } path)
         {
-            engine?.Dispose();
-            engine = null;
-            ApplyInfo(null);
-            SetupPanel.Visibility = Visibility.Visible;
-            throw;
+            await RunAsync("캐릭터 AI 모델 준비 중", async () =>
+            {
+                var (info, link) = await engine.PreparePackagedModelAsync(path, characterName!);
+                selectedLink = link;
+                ApplyInfo(info);
+                SetReadyStatus();
+            });
         }
-    });
+
+        if (ToggleButton.IsEnabled) await ToggleAsync();
+    }
 
     private int GetPort()
     {
@@ -204,20 +236,22 @@ public partial class RvcWindow : Window
         return dialog.FileName;
     }
 
-    private async void LaunchEngine_Click(object sender, RoutedEventArgs e)
+    private string? GetSavedLauncher()
     {
         var launcher = settings.EngineLauncher;
-        if (string.IsNullOrWhiteSpace(launcher) || !Path.IsPathFullyQualified(launcher) || !File.Exists(launcher)
-            || !string.Equals(Path.GetFileName(launcher), "start_http.bat", StringComparison.OrdinalIgnoreCase)
-            || launcher.StartsWith(@"\\", StringComparison.Ordinal))
-        {
-            launcher = ChooseLauncher();
-        }
-        if (launcher is null)
-        {
-            return;
-        }
+        return !string.IsNullOrWhiteSpace(launcher) && Path.IsPathFullyQualified(launcher) && File.Exists(launcher)
+            && string.Equals(Path.GetFileName(launcher), "start_http.bat", StringComparison.OrdinalIgnoreCase)
+            && !launcher.StartsWith(@"\\", StringComparison.Ordinal) ? launcher : null;
+    }
 
+    private async void LaunchEngine_Click(object sender, RoutedEventArgs e)
+    {
+        if ((GetSavedLauncher() ?? ChooseLauncher()) is { } launcher) await ConnectOrLaunchAsync(launcher);
+    }
+
+    private async Task ConnectOrLaunchAsync(string launcher, bool automatic = false)
+    {
+        var connected = false;
         using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(36));
         engineWait = wait;
         await RunAsync("VCClient 시작 대기 중", async () =>
@@ -228,6 +262,7 @@ public partial class RvcWindow : Window
                 try
                 {
                     await ConnectAsync(port, wait.Token);
+                    connected = true;
                     return;
                 }
                 catch (HttpRequestException) { }
@@ -240,7 +275,7 @@ public partial class RvcWindow : Window
                     {
                         WorkingDirectory = Path.GetDirectoryName(launcher)!,
                         UseShellExecute = true,
-                        WindowStyle = ProcessWindowStyle.Minimized
+                        WindowStyle = automatic ? ProcessWindowStyle.Hidden : ProcessWindowStyle.Minimized
                     });
                 }
 
@@ -250,6 +285,7 @@ public partial class RvcWindow : Window
                     {
                         await Task.Delay(850, wait.Token);
                         await ConnectAsync(port, wait.Token);
+                        connected = true;
                         break;
                     }
                     catch (HttpRequestException) when (!wait.IsCancellationRequested) { }
@@ -267,6 +303,7 @@ public partial class RvcWindow : Window
         });
         engineWait = null;
         UpdateControls();
+        if (connected) await StartCharacterAsync();
     }
 
     private void CancelWait_Click(object sender, RoutedEventArgs e) => engineWait?.Cancel();
@@ -371,7 +408,9 @@ public partial class RvcWindow : Window
             if (playback is not null && !info.Models.Any(candidate => selectedLink!.Matches(candidate)))
             {
                 ApplyInfo(info);
-                throw new InvalidDataException("연결했던 모델이 바뀌었습니다. 캐릭터 음성 설정에서 모델을 다시 연결하세요.");
+                throw new InvalidDataException(playback.PackagedModel is not null
+                    ? "동봉 모델의 등록 정보가 바뀌었습니다. 창을 닫고 캐릭터를 다시 선택하세요."
+                    : "연결했던 모델이 바뀌었습니다. 캐릭터 음성 설정에서 모델을 다시 연결하세요.");
             }
 
             await engine.SetModelAsync(model.SlotIndex);
@@ -532,7 +571,10 @@ public partial class RvcWindow : Window
         }
         if (playback is not null && Characters.SelectedItem is null)
         {
-            SetStatus("연결했던 AI 모델을 찾을 수 없습니다", "창을 닫고 캐릭터 음성 설정에서 모델을 다시 연결하세요.");
+            if (playback.PackagedModel is not null && selectedLink is null)
+                SetStatus("캐릭터 AI 모델 준비 중", "동봉된 모델을 불러옵니다.");
+            else
+                SetStatus("연결했던 AI 모델을 찾을 수 없습니다", "창을 닫고 캐릭터 음성 설정에서 모델을 다시 연결하세요.");
             return;
         }
         if (engineInfo?.Models.Length is not > 0)
@@ -556,7 +598,7 @@ public partial class RvcWindow : Window
     private bool HasDuplicateOutput() => OutputDevice.SelectedItem is AudioDevice output
         && MonitorDevice.SelectedItem is AudioDevice monitor && monitor.Index == output.Index;
 
-    private void SetActiveStatus(ModelSlot model) => SetStatus($"변조 켜짐 · {model.Label}",
+    private void SetActiveStatus(ModelSlot model) => SetStatus($"변조 켜짐 · {characterName ?? model.Label}",
         "말해 보세요. 목록에서 캐릭터를 바꾸거나 Ctrl + Enter로 중지할 수 있습니다.");
 
     private void SetStatus(string title, string detail)
@@ -636,5 +678,5 @@ public partial class RvcWindow : Window
         base.OnClosed(e);
     }
 
-    private sealed record CharacterPlayback(string InputLabel, string OutputLabel, bool CableMode);
+    private sealed record CharacterPlayback(string InputLabel, string OutputLabel, bool CableMode, string? PackagedModel);
 }
