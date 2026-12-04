@@ -624,7 +624,7 @@ public partial class RvcWindow : Window
                 "오디오 상태 확인 필요", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
             {
                 closing = true;
-                Close();
+                Dispatcher.BeginInvoke(new Action(Close));
             }
         }
     }

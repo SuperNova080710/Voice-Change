@@ -250,7 +250,7 @@ public partial class MainWindow : Window
             ShowStatus("미리 듣기 출력을 찾지 못했습니다", "헤드폰을 연결하고 장치를 새로고침하세요.");
             return;
         }
-        var path = card.Configuration.PreviewPath ?? Path.Combine(AppContext.BaseDirectory, "Samples", $"{card.Preset.Id}.mp3");
+        string? path = card.Configuration.PreviewPath ?? Path.Combine(AppContext.BaseDirectory, "Samples", $"{card.Preset.Id}.mp3");
         if (!File.Exists(path))
         {
             ChoosePreview(card);
@@ -262,7 +262,7 @@ public partial class MainWindow : Window
         StopLocal();
         try
         {
-            previewAudio = new AudioFileReader(path) { Volume = (float)OutputVolume.Value };
+            previewAudio = new AudioFileReader(path!) { Volume = (float)OutputVolume.Value };
             previewPlayer = new WaveOut { DeviceNumber = output.Number };
             previewPlayer.PlaybackStopped += Preview_Stopped;
             previewPlayer.Init(previewAudio.ToWaveProvider16());
