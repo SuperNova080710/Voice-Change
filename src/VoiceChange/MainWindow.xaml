@@ -142,7 +142,7 @@
                             </Style>
                         </StackPanel.Style>
                         <TextBlock Text="어떤 목소리로 말할까요?" FontSize="29" FontWeight="Bold" />
-                        <TextBlock Text="카테고리를 고르고 캐릭터를 누르면 목소리가 바뀝니다." FontSize="14" Foreground="{StaticResource SecondaryText}" Margin="0,5,0,12" />
+                        <TextBlock Text="캐릭터를 눌러 목소리를 바꾸세요." FontSize="14" Foreground="{StaticResource SecondaryText}" Margin="0,5,0,12" />
                         <ListBox x:Name="VoiceCategories" SelectionChanged="Category_Changed" DisplayMemberPath="Label"
                                  AutomationProperties.Name="목소리 카테고리" BorderThickness="0" Background="Transparent"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" Margin="0,0,10,8">
@@ -183,14 +183,14 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Button Click="Voice_Click" Margin="0,0,10,7" Cursor="Hand" Foreground="#F8F6FF"
+                                    <Button x:Name="CharacterButton" Click="Voice_Click" Margin="0,0,10,7" Cursor="Hand" Foreground="#F8F6FF"
                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                                             AutomationProperties.Name="{Binding Preset.Title}" AutomationProperties.HelpText="{Binding Preset.Description}">
                                         <Button.Template>
                                             <ControlTemplate TargetType="Button">
                                                 <Border x:Name="CardFrame" CornerRadius="12" Background="Transparent"
                                                         BorderThickness="1" BorderBrush="Transparent" Padding="4">
-                                                    <ContentPresenter HorizontalAlignment="Center" />
+                                                    <ContentPresenter HorizontalAlignment="Stretch" />
                                                 </Border>
                                                 <ControlTemplate.Triggers>
                                                     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="CardFrame" Property="Background" Value="#2A263C" /></Trigger>
@@ -207,14 +207,14 @@
                                                 <Ellipse.Fill><ImageBrush ImageSource="{Binding Portrait}" Stretch="UniformToFill" /></Ellipse.Fill>
                                             </Ellipse>
                                             <TextBlock Text="{Binding Preset.Title}" FontSize="14" FontWeight="Bold" TextAlignment="Center" Margin="0,6,0,0" />
-                                            <TextBlock x:Name="VoiceDetail" Text="{Binding Preset.Description}" TextAlignment="Center"
+                                            <TextBlock Text="{Binding Preset.Description}" TextAlignment="Center" TextWrapping="Wrap"
                                                        Foreground="{StaticResource SecondaryText}" Margin="0,3,0,0" />
                                         </StackPanel>
                                     </Button>
                                     <DataTemplate.Triggers>
                                         <DataTrigger Binding="{Binding IsActive}" Value="True">
                                             <Setter TargetName="PortraitFrame" Property="Stroke" Value="#D3BCFF" />
-                                            <Setter TargetName="VoiceDetail" Property="Text" Value="사용 중" />
+                                            <Setter TargetName="CharacterButton" Property="AutomationProperties.ItemStatus" Value="사용 중" />
                                         </DataTrigger>
                                     </DataTemplate.Triggers>
                                 </DataTemplate>

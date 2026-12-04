@@ -4,10 +4,10 @@ using VoiceChange;
 const int sampleRate = 48000;
 const double tone = 260;
 var source = new ToneSource(sampleRate, tone);
-var bright = VoicePreset.BuiltIn.Single(preset => preset.Title == "귀여운 여자");
-var low = VoicePreset.BuiltIn.Single(preset => preset.Title == "낮은 남성");
-var robot = VoicePreset.BuiltIn.Single(preset => preset.Title == "귀여운 로봇");
-var demon = VoicePreset.BuiltIn.Single(preset => preset.Title == "군주 악마");
+var bright = VoicePreset.BuiltIn.Single(preset => preset.Title == "루미");
+var low = VoicePreset.BuiltIn.Single(preset => preset.Title == "이안");
+var robot = VoicePreset.BuiltIn.Single(preset => preset.Title == "픽셀");
+var demon = VoicePreset.BuiltIn.Single(preset => preset.Title == "베른");
 var effect = new LocalVoiceEffect(source, bright);
 var buffer = new float[sampleRate / 2];
 

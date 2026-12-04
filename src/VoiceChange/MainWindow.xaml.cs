@@ -51,7 +51,7 @@ public partial class MainWindow : Window
         {
             new CategoryOption("전체", null), new CategoryOption("남성", VoiceCategory.Male),
             new CategoryOption("여성", VoiceCategory.Female), new CategoryOption("로봇", VoiceCategory.Robot),
-            new CategoryOption("악마", VoiceCategory.Demon)
+            new CategoryOption("판타지", VoiceCategory.Fantasy)
         };
         VoiceCategories.SelectedIndex = 0;
         meter.Tick += (_, _) => InputMeter.Value = Math.Min(1, (session?.InputPeak ?? 0) * 2.5);
