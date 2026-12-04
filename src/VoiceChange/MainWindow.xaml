@@ -142,51 +142,80 @@
                             </Style>
                         </StackPanel.Style>
                         <TextBlock Text="어떤 목소리로 말할까요?" FontSize="29" FontWeight="Bold" />
-                        <TextBlock Text="사진을 누르면 마이크 음성이 바로 바뀝니다." FontSize="14" Foreground="{StaticResource SecondaryText}" Margin="0,5,0,13" />
+                        <TextBlock Text="카테고리를 고르고 캐릭터를 누르면 목소리가 바뀝니다." FontSize="14" Foreground="{StaticResource SecondaryText}" Margin="0,5,0,12" />
+                        <ListBox x:Name="VoiceCategories" SelectionChanged="Category_Changed" DisplayMemberPath="Label"
+                                 AutomationProperties.Name="목소리 카테고리" BorderThickness="0" Background="Transparent"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" Margin="0,0,10,8">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Foreground" Value="#E4DFF2" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                    <Setter Property="Padding" Value="13,6" />
+                                    <Setter Property="Margin" Value="0,0,6,0" />
+                                    <Setter Property="Cursor" Value="Hand" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="Chip" CornerRadius="15" Background="#2A263C" BorderThickness="1"
+                                                        BorderBrush="Transparent" Padding="{TemplateBinding Padding}">
+                                                    <ContentPresenter HorizontalAlignment="Center" />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chip" Property="Background" Value="#3C334F" /></Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="Chip" Property="Background" Value="#D3BCFF" />
+                                                        <Setter Property="Foreground" Value="#231B37" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chip" Property="BorderBrush" Value="White" /></Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                        </ListBox>
                         <ItemsControl x:Name="VoiceCards">
                             <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate>
+                                <ItemsPanelTemplate><UniformGrid Columns="5" /></ItemsPanelTemplate>
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Button Click="Voice_Click" Margin="0,0,10,0" Cursor="Hand" Foreground="#F8F6FF"
+                                    <Button Click="Voice_Click" Margin="0,0,10,7" Cursor="Hand" Foreground="#F8F6FF"
                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                                             AutomationProperties.Name="{Binding Preset.Title}" AutomationProperties.HelpText="{Binding Preset.Description}">
                                         <Button.Template>
                                             <ControlTemplate TargetType="Button">
-                                                <Border x:Name="CardFrame" CornerRadius="14" Background="#2A263C"
-                                                        BorderThickness="2" BorderBrush="Transparent" Padding="2">
-                                                    <ContentPresenter />
+                                                <Border x:Name="CardFrame" CornerRadius="12" Background="Transparent"
+                                                        BorderThickness="1" BorderBrush="Transparent" Padding="4">
+                                                    <ContentPresenter HorizontalAlignment="Center" />
                                                 </Border>
                                                 <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="CardFrame" Property="BorderBrush" Value="#9989BD" /></Trigger>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="CardFrame" Property="Background" Value="#2A263C" /></Trigger>
                                                     <Trigger Property="IsPressed" Value="True"><Setter TargetName="CardFrame" Property="Opacity" Value="0.78" /></Trigger>
-                                                    <DataTrigger Binding="{Binding IsActive}" Value="True"><Setter TargetName="CardFrame" Property="BorderBrush" Value="#D3BCFF" /></DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsActive}" Value="True"><Setter TargetName="CardFrame" Property="Background" Value="#33284B" /></DataTrigger>
                                                     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="CardFrame" Property="BorderBrush" Value="White" /></Trigger>
                                                     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="CardFrame" Property="Opacity" Value="0.48" /></Trigger>
                                                 </ControlTemplate.Triggers>
                                             </ControlTemplate>
                                         </Button.Template>
-                                        <Grid>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="198" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
-                                            <Border CornerRadius="10,10,0,0">
-                                                <Border.Background><ImageBrush ImageSource="{Binding Portrait}" Stretch="UniformToFill" /></Border.Background>
-                                            </Border>
-                                            <Border x:Name="ActiveLabel" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
-                                                    Background="#F3E9FF" CornerRadius="7" Padding="8,4" Visibility="Collapsed">
-                                                <TextBlock Text="사용 중" Foreground="#2A164B" FontWeight="Bold" FontSize="11" />
-                                            </Border>
-                                            <StackPanel Grid.Row="1" Margin="12,9,12,11">
-                                                <TextBlock Text="{Binding Preset.Title}" FontSize="17" FontWeight="Bold" />
-                                                <TextBlock Text="{Binding Preset.Description}" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,0" />
-                                            </StackPanel>
-                                        </Grid>
+                                        <StackPanel Margin="0,5,0,4">
+                                            <Ellipse x:Name="PortraitFrame" Width="86" Height="86" HorizontalAlignment="Center"
+                                                     Stroke="#443A59" StrokeThickness="2">
+                                                <Ellipse.Fill><ImageBrush ImageSource="{Binding Portrait}" Stretch="UniformToFill" /></Ellipse.Fill>
+                                            </Ellipse>
+                                            <TextBlock Text="{Binding Preset.Title}" FontSize="14" FontWeight="Bold" TextAlignment="Center" Margin="0,6,0,0" />
+                                            <TextBlock x:Name="VoiceDetail" Text="{Binding Preset.Description}" TextAlignment="Center"
+                                                       Foreground="{StaticResource SecondaryText}" Margin="0,3,0,0" />
+                                        </StackPanel>
                                     </Button>
                                     <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding IsActive}" Value="True"><Setter TargetName="ActiveLabel" Property="Visibility" Value="Visible" /></DataTrigger>
+                                        <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                            <Setter TargetName="PortraitFrame" Property="Stroke" Value="#D3BCFF" />
+                                            <Setter TargetName="VoiceDetail" Property="Text" Value="사용 중" />
+                                        </DataTrigger>
                                     </DataTemplate.Triggers>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>

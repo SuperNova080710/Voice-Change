@@ -4,9 +4,10 @@ using VoiceChange;
 const int sampleRate = 48000;
 const double tone = 260;
 var source = new ToneSource(sampleRate, tone);
-var bright = VoicePreset.BuiltIn[0];
-var low = VoicePreset.BuiltIn[1];
-var robot = VoicePreset.BuiltIn[2];
+var bright = VoicePreset.BuiltIn.Single(preset => preset.Title == "귀여운 여자");
+var low = VoicePreset.BuiltIn.Single(preset => preset.Title == "낮은 남성");
+var robot = VoicePreset.BuiltIn.Single(preset => preset.Title == "귀여운 로봇");
+var demon = VoicePreset.BuiltIn.Single(preset => preset.Title == "군주 악마");
 var effect = new LocalVoiceEffect(source, bright);
 var buffer = new float[sampleRate / 2];
 
@@ -27,7 +28,23 @@ effect.SetVolume(0);
 ReadEffect();
 Require(buffer.Skip(5000).All(sample => Math.Abs(sample) < 0.0001), "Output should mute smoothly.");
 
-Console.WriteLine($"Local audio presets passed. Bright {brightFrequency} Hz, low {lowFrequency} Hz, robot modulation and mute verified.");
+effect.SetVolume(0.3f);
+effect.SetPreset(demon);
+ReadEffect();
+var demonFrequency = DominantFrequency(buffer.AsSpan(5000));
+Require(demonFrequency < tone * 0.83, $"Demon preset frequency: {demonFrequency} Hz");
+Require(Enum.GetValues<VoiceCategory>().All(category => VoicePreset.BuiltIn.Count(preset => preset.Category == category) >= 2),
+    "Each category should offer at least two voices.");
+Require(VoicePreset.BuiltIn.Select(preset => (preset.PortraitAsset, preset.PortraitTile)).Distinct().Count() == VoicePreset.BuiltIn.Length,
+    "Each voice must have its own portrait.");
+foreach (var preset in VoicePreset.BuiltIn)
+{
+    effect.SetPreset(preset);
+    ReadEffect();
+    Require(buffer.Skip(5000).Any(sample => Math.Abs(sample) > 0.001f), $"{preset.Title} should generate audible output.");
+}
+
+Console.WriteLine($"Local audio presets passed. Bright {brightFrequency} Hz, low {lowFrequency} Hz, demon {demonFrequency} Hz, robot modulation, all portraits, and mute verified.");
 
 var speakers = new LocalAudioDevice(0, "Speakers (Realtek)");
 var headphones = new LocalAudioDevice(1, "Headphones (USB)");

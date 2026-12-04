@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -17,6 +18,7 @@ public partial class MainWindow : Window
 {
     private readonly DispatcherTimer meter = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(70) };
     private readonly VoiceCard[] cards;
+    private readonly ICollectionView voices;
     private LocalVoiceSession? session;
     private LocalAudioDevice[] availableOutputs = [];
     private string? previewDestination;
@@ -31,21 +33,48 @@ public partial class MainWindow : Window
         InitializeComponent();
         var version = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
         VersionLabel.Text = string.IsNullOrWhiteSpace(version) ? "" : $"v{version.Split('+')[0]}";
-        var artwork = new BitmapImage(new Uri("pack://application:,,,/VoiceChange;component/Assets/portraits.jpg"));
-        var width = artwork.PixelWidth / VoicePreset.BuiltIn.Length;
-        var top = (int)(artwork.PixelHeight * 0.29);
-        cards = VoicePreset.BuiltIn.Select((preset, index) =>
+        var portraits = VoicePreset.BuiltIn.Select(preset => preset.PortraitAsset).Distinct().ToDictionary(
+            asset => asset, asset => new BitmapImage(new Uri($"pack://application:,,,/VoiceChange;component/Assets/{asset}")));
+        cards = VoicePreset.BuiltIn.Select(preset =>
         {
-            var portrait = new CroppedBitmap(artwork, new Int32Rect(index * width, top, width, artwork.PixelHeight - top));
-            portrait.Freeze();
-            return new VoiceCard(preset, portrait);
+            var artwork = portraits[preset.PortraitAsset];
+            return new VoiceCard(preset, preset.PortraitTile is int index ? CropPortrait(artwork, index) : artwork);
         }).ToArray();
-        VoiceCards.ItemsSource = cards;
+        voices = CollectionViewSource.GetDefaultView(cards);
+        voices.Filter = item =>
+        {
+            var selected = (VoiceCategories.SelectedItem as CategoryOption)?.Category;
+            return item is VoiceCard card && (selected is null || card.Preset.Category == selected);
+        };
+        VoiceCards.ItemsSource = voices;
+        VoiceCategories.ItemsSource = new[]
+        {
+            new CategoryOption("전체", null), new CategoryOption("남성", VoiceCategory.Male),
+            new CategoryOption("여성", VoiceCategory.Female), new CategoryOption("로봇", VoiceCategory.Robot),
+            new CategoryOption("악마", VoiceCategory.Demon)
+        };
+        VoiceCategories.SelectedIndex = 0;
         meter.Tick += (_, _) => InputMeter.Value = Math.Min(1, (session?.InputPeak ?? 0) * 2.5);
         Loaded += LoadDevices;
         VoiceCards.IsEnabled = false;
         ShowStatus("오디오 장치를 확인 중입니다", "마이크와 출력을 불러오면 사진을 눌러 시작할 수 있습니다.");
     }
+
+    private static CroppedBitmap CropPortrait(BitmapSource artwork, int index)
+    {
+        const int columns = 4;
+        const int rows = 2;
+        var width = artwork.PixelWidth / columns;
+        var height = artwork.PixelHeight / rows;
+        var size = Math.Min(width, height);
+        var x = index % columns * width + (width - size) / 2;
+        var y = index / columns * height + (height - size) / 4;
+        var portrait = new CroppedBitmap(artwork, new Int32Rect(x, y, size, size));
+        portrait.Freeze();
+        return portrait;
+    }
+
+    private void Category_Changed(object sender, SelectionChangedEventArgs e) => voices.Refresh();
 
     private void LoadDevices(object sender, RoutedEventArgs e)
     {
@@ -314,6 +343,8 @@ public partial class MainWindow : Window
         StatusTitle.Text = title;
         StatusDetail.Text = detail;
     }
+
+    private sealed record CategoryOption(string Label, VoiceCategory? Category);
 }
 
 internal sealed class VoiceCard(VoicePreset preset, ImageSource portrait) : INotifyPropertyChanged
