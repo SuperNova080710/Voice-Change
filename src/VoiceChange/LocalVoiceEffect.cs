@@ -25,21 +25,25 @@ internal sealed class LocalVoiceEffect(ISampleProvider capture, VoicePreset init
         pitch.PitchFactor = preset.Pitch;
         var count = pitch.Read(buffer);
         var lowPass = 1f - MathF.Exp(-2f * MathF.PI * 1450f / WaveFormat.SampleRate);
-        var phaseStep = 2 * Math.PI * 47 / WaveFormat.SampleRate;
+        var phaseStep = Math.Tau * preset.ModulationHz / WaveFormat.SampleRate;
 
         for (var i = 0; i < count; i++)
         {
             var sample = buffer[i];
             low += (sample - low) * lowPass;
             sample += (sample - low) * preset.Brightness;
-            if (preset.Robot)
+            if (preset.ModulationMix > 0f)
             {
-                sample *= 0.48f + 0.63f * (float)Math.Sin(phase);
+                sample *= 1f - preset.ModulationMix + preset.ModulationMix * (float)Math.Sin(phase);
                 phase += phaseStep;
-                if (phase >= 2 * Math.PI)
+                if (phase >= Math.Tau)
                 {
-                    phase -= 2 * Math.PI;
+                    phase -= Math.Tau;
                 }
+            }
+            if (preset.Saturation > 0f)
+            {
+                sample = sample * (1f + preset.Saturation) / (1f + Math.Abs(sample) * preset.Saturation);
             }
             gain += (targetGain - gain) * 0.005f;
             buffer[i] = Math.Clamp(sample * gain, -0.98f, 0.98f);
