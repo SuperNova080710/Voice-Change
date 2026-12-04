@@ -1,568 +1,368 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
-using System.IO;
-using System.Net.Http;
 using System.Reflection;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
-using Microsoft.Win32;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using NAudio;
+using NAudio.Wave;
 
 namespace VoiceChange;
 
 public partial class MainWindow : Window
 {
-    private static readonly AudioDevice MonitorOff = new(-1, "사용 안 함", "", 0);
-    private static readonly Brush ConnectedColor = Brushes.SeaGreen;
-    private static readonly Brush DisconnectedColor = Brushes.SlateGray;
-    private static readonly Brush StartColor = new SolidColorBrush(Color.FromRgb(0xCB, 0xBE, 0xFF));
-    private const string EngineDownloadUrl = "https://github.com/w-okada/voice-changer/blob/master/README_en.md";
+    private readonly DispatcherTimer meter = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(70) };
+    private readonly VoiceCard[] cards;
+    private readonly ICollectionView voices;
+    private LocalVoiceSession? session;
+    private LocalAudioDevice[] availableOutputs = [];
+    private string? previewDestination;
+    private string? cableDestination;
+    private bool readingDevices;
+    private bool devicesLoaded;
 
-    private readonly Func<int, EngineClient> createEngine;
-    private readonly bool saveSettings;
-    private UserSettings settings;
-    private CancellationTokenSource? engineWait;
-    private Process? engineProcess;
-    private EngineClient? engine;
-    private EngineInfo? engineInfo;
-    private bool busy;
-    private bool refreshingSelections;
-    private bool ownsAudio;
-    private bool stopUnconfirmed;
-    private bool closing;
+    private bool IsCableMode => CableMode.IsChecked == true;
 
-    public MainWindow() : this(port => new EngineClient(port), UserSettings.Read(), saveSettings: true)
+    public MainWindow()
     {
-        Loaded += AutoConnect;
-    }
-
-    internal MainWindow(Func<int, EngineClient> createEngine) : this(createEngine, new UserSettings(), saveSettings: false) { }
-
-    private MainWindow(Func<int, EngineClient> createEngine, UserSettings settings, bool saveSettings)
-    {
-        this.createEngine = createEngine;
-        this.settings = settings;
-        this.saveSettings = saveSettings;
         InitializeComponent();
-        Port.Text = (settings.Port is >= 1 and <= 65535 ? settings.Port : 18888).ToString(CultureInfo.InvariantCulture);
         var version = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
         VersionLabel.Text = string.IsNullOrWhiteSpace(version) ? "" : $"v{version.Split('+')[0]}";
-        SetOfflineStatus();
-        UpdateControls();
-    }
-
-    private async void AutoConnect(object sender, RoutedEventArgs e)
-    {
-        Loaded -= AutoConnect;
-        await RunAsync("실행 중인 VCClient 확인 중", async () =>
+        var portraits = VoicePreset.BuiltIn.Select(preset => preset.PortraitAsset).Distinct().ToDictionary(
+            asset => asset, asset => new BitmapImage(new Uri($"pack://application:,,,/VoiceChange;component/Assets/{asset}")));
+        cards = VoicePreset.BuiltIn.Select(preset =>
         {
-            try
-            {
-                await ConnectAsync(GetPort());
-            }
-            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidDataException or JsonException)
-            {
-                SetOfflineStatus();
-            }
-        });
+            var artwork = portraits[preset.PortraitAsset];
+            return new VoiceCard(preset, preset.PortraitTile is int index ? CropPortrait(artwork, index) : artwork);
+        }).ToArray();
+        voices = CollectionViewSource.GetDefaultView(cards);
+        voices.Filter = item =>
+        {
+            var selected = (VoiceCategories.SelectedItem as CategoryOption)?.Category;
+            return item is VoiceCard card && (selected is null || card.Preset.Category == selected);
+        };
+        VoiceCards.ItemsSource = voices;
+        VoiceCategories.ItemsSource = new[]
+        {
+            new CategoryOption("전체", null), new CategoryOption("남성", VoiceCategory.Male),
+            new CategoryOption("여성", VoiceCategory.Female), new CategoryOption("로봇", VoiceCategory.Robot),
+            new CategoryOption("판타지", VoiceCategory.Fantasy)
+        };
+        VoiceCategories.SelectedIndex = 0;
+        meter.Tick += (_, _) => InputMeter.Value = Math.Min(1, (session?.InputPeak ?? 0) * 2.5);
+        Loaded += LoadDevices;
+        VoiceCards.IsEnabled = false;
+        ShowStatus("오디오 장치를 확인 중입니다", "마이크와 출력을 불러오면 사진을 눌러 시작할 수 있습니다.");
     }
 
-    private async void Connect_Click(object sender, RoutedEventArgs e) => await RunAsync("엔진 연결 중", async () =>
+    private static CroppedBitmap CropPortrait(BitmapSource artwork, int index)
+    {
+        const int columns = 4;
+        const int rows = 2;
+        var width = artwork.PixelWidth / columns;
+        var height = artwork.PixelHeight / rows;
+        var size = Math.Min(width, height);
+        var x = index % columns * width + (width - size) / 2;
+        var y = index / columns * height + (height - size) / 4;
+        var portrait = new CroppedBitmap(artwork, new Int32Rect(x, y, size, size));
+        portrait.Freeze();
+        return portrait;
+    }
+
+    private void Category_Changed(object sender, SelectionChangedEventArgs e) => voices.Refresh();
+
+    private void LoadDevices(object sender, RoutedEventArgs e)
+    {
+        Loaded -= LoadDevices;
+        var settings = UserSettings.Read();
+        previewDestination = settings.LocalOutput;
+        cableDestination = settings.LocalCableOutput;
+        if (previewDestination is not null && AudioRouting.GetCableReceiver(previewDestination) is not null)
+        {
+            cableDestination ??= previewDestination;
+            previewDestination = null;
+        }
+        OutputVolume.Value = double.IsFinite(settings.OutputVolume) ? Math.Clamp(settings.OutputVolume, 0, 1) : 0.3;
+        devicesLoaded = true;
+        RefreshDevices(settings.LocalInput);
+    }
+
+    private void RefreshDevices(string? microphone)
+    {
+        readingDevices = true;
+        try
+        {
+            var inputs = AudioRouting.GetMicrophones(LocalVoiceSession.GetInputs());
+            availableOutputs = LocalVoiceSession.GetOutputs();
+            Microphone.ItemsSource = inputs;
+            Microphone.SelectedItem = inputs.FirstOrDefault(device => device.Label == microphone) ?? inputs.FirstOrDefault();
+            RefreshDestinations();
+            ShowReady();
+        }
+        catch (MmException)
+        {
+            Microphone.ItemsSource = null;
+            availableOutputs = [];
+            RefreshDestinations();
+            UpdateModeGuide();
+            ShowStatus("장치 목록을 불러올 수 없습니다", "마이크와 출력을 다시 연결하고 장치를 새로고침하세요.");
+        }
+        finally
+        {
+            readingDevices = false;
+        }
+    }
+
+    private void RefreshDestinations()
+    {
+        var cableMode = IsCableMode;
+        var destinations = AudioRouting.GetDestinations(availableOutputs, cableMode);
+        var destination = AudioRouting.PickDestination(destinations, cableMode ? cableDestination : previewDestination, cableMode);
+        Destination.ItemsSource = destinations;
+        Destination.SelectedItem = destination;
+        Destination.IsEnabled = destinations.Length > 0;
+    }
+
+    private void Mode_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!devicesLoaded) return;
+
+        StopLocal();
+        readingDevices = true;
+        try { RefreshDestinations(); }
+        finally { readingDevices = false; }
+        ShowReady();
+    }
+
+    private void OpenCableDownload_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            await ConnectAsync(GetPort());
-        }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
-        {
-            engine?.Dispose();
-            engine = null;
-            ApplyInfo(null);
-            SetupPanel.Visibility = Visibility.Visible;
-            throw;
-        }
-    });
-
-    private int GetPort()
-    {
-        if (int.TryParse(Port.Text, out var port) && port is >= 1 and <= 65535)
-        {
-            return port;
-        }
-
-        AdvancedSetup.IsExpanded = true;
-        throw new InvalidDataException("HTTP 포트에 1부터 65535까지의 숫자를 입력해 주세요.");
-    }
-
-    private async Task ConnectAsync(int port, CancellationToken cancellation = default)
-    {
-        var next = createEngine(port);
-        EngineInfo info;
-        try
-        {
-            info = await next.GetInfoAsync(cancellation);
-        }
-        catch
-        {
-            next.Dispose();
-            throw;
-        }
-
-        engine?.Dispose();
-        engine = next;
-        var keepSetupOpen = engineInfo is not null && SetupPanel.Visibility == Visibility.Visible;
-        ApplyInfo(info);
-        settings = settings with { Port = port };
-        PersistSettings();
-        if (!keepSetupOpen)
-        {
-            SetupPanel.Visibility = Visibility.Collapsed;
-        }
-        if (info.AudioRequested)
-        {
-            SetStatus("VCClient에서 이미 변조 중", "VCClient에서 먼저 중지한 뒤 연결 설정에서 장치를 새로고침하세요.");
-        }
-        else
-        {
-            SetReadyStatus();
-        }
-    }
-
-    private void SetupToggle_Click(object sender, RoutedEventArgs e)
-    {
-        SetupPanel.Visibility = SetupPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-        UpdateControls();
-    }
-
-    private void DownloadEngine_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo(EngineDownloadUrl) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo("https://vb-audio.com/Cable/") { UseShellExecute = true })?.Dispose();
         }
         catch (Win32Exception)
         {
-            SetStatus("VCClient 안내를 열 수 없습니다", "브라우저에서 w-okada/voice-changer GitHub 저장소를 열어 주세요.");
+            ShowStatus("다운로드 페이지를 열 수 없습니다", "브라우저에서 vb-audio.com/Cable/을 열어 주세요.");
         }
     }
 
-    private void ChooseEngine_Click(object sender, RoutedEventArgs e)
+    private void Voice_Click(object sender, RoutedEventArgs e)
     {
-        if (ChooseLauncher() is not null)
+        if (sender is not Button { DataContext: VoiceCard card })
         {
-            SetStatus("VCClient 실행 파일 선택됨", "VCClient 실행을 누르면 엔진이 시작됩니다.");
+            return;
+        }
+        if (session is not null)
+        {
+            session.SetPreset(card.Preset);
+            ShowActive(card);
+            return;
+        }
+        if (Microphone.SelectedItem is not LocalAudioDevice microphone || Destination.SelectedItem is not LocalAudioDevice destination)
+        {
+            ShowStatus("마이크와 출력을 선택하세요", "장치가 보이지 않으면 장치 새로고침을 눌러 주세요.");
+            return;
+        }
+
+        var next = new LocalVoiceSession(microphone, destination, card.Preset);
+        session = next;
+        next.Stopped += Session_Stopped;
+        next.SetVolume((float)OutputVolume.Value);
+        try
+        {
+            next.Start();
+            ShowActive(card);
+            meter.Start();
+        }
+        catch (Exception ex) when (ex is MmException or InvalidOperationException)
+        {
+            StopLocal();
+            ShowStatus("변조를 시작할 수 없습니다", "Windows의 마이크 접근 권한과 선택한 오디오 장치를 확인한 뒤 사진을 다시 눌러 주세요.");
         }
     }
 
-    private string? ChooseLauncher()
+    private void Session_Stopped(object? sender, StoppedEventArgs e) => Dispatcher.BeginInvoke(() =>
     {
-        var dialog = new OpenFileDialog
+        if (!ReferenceEquals(sender, session))
         {
-            Title = "VCClient 폴더의 start_http.bat 선택",
-            Filter = "VCClient HTTP 실행 파일 (start_http.bat)|start_http.bat",
-            CheckFileExists = true
-        };
-        if (dialog.ShowDialog(this) != true)
-        {
-            return null;
+            return;
         }
+        StopLocal();
+        ShowStatus("오디오 연결이 끊겼습니다", "마이크와 출력을 확인한 다음, 장치를 새로고침하고 사진을 다시 눌러 주세요.");
+    });
 
-        if (!string.Equals(Path.GetFileName(dialog.FileName), "start_http.bat", StringComparison.OrdinalIgnoreCase)
-            || dialog.FileName.StartsWith(@"\\", StringComparison.Ordinal))
-        {
-            SetStatus("실행 파일을 확인해 주세요", "이 PC에 압축을 푼 VCClient 폴더에서 start_http.bat을 선택하세요.");
-            return null;
-        }
-
-        settings = settings with { EngineLauncher = dialog.FileName };
-        PersistSettings();
-        UpdateControls();
-        return dialog.FileName;
-    }
-
-    private async void LaunchEngine_Click(object sender, RoutedEventArgs e)
+    private void Refresh_Click(object sender, RoutedEventArgs e)
     {
-        var launcher = settings.EngineLauncher;
-        if (string.IsNullOrWhiteSpace(launcher) || !Path.IsPathFullyQualified(launcher) || !File.Exists(launcher)
-            || !string.Equals(Path.GetFileName(launcher), "start_http.bat", StringComparison.OrdinalIgnoreCase)
-            || launcher.StartsWith(@"\\", StringComparison.Ordinal))
-        {
-            launcher = ChooseLauncher();
-        }
-        if (launcher is null)
-        {
-            return;
-        }
-
-        using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(36));
-        engineWait = wait;
-        await RunAsync("VCClient 시작 대기 중", async () =>
-        {
-            var port = GetPort();
-            try
-            {
-                try
-                {
-                    await ConnectAsync(port, wait.Token);
-                    return;
-                }
-                catch (HttpRequestException) { }
-                catch (OperationCanceledException) when (!wait.IsCancellationRequested) { }
-
-                if (engineProcess is null || engineProcess.HasExited)
-                {
-                    engineProcess?.Dispose();
-                    engineProcess = Process.Start(new ProcessStartInfo(launcher)
-                    {
-                        WorkingDirectory = Path.GetDirectoryName(launcher)!,
-                        UseShellExecute = true,
-                        WindowStyle = ProcessWindowStyle.Minimized
-                    });
-                }
-
-                while (true)
-                {
-                    try
-                    {
-                        await Task.Delay(850, wait.Token);
-                        await ConnectAsync(port, wait.Token);
-                        break;
-                    }
-                    catch (HttpRequestException) when (!wait.IsCancellationRequested) { }
-                    catch (OperationCanceledException) when (!wait.IsCancellationRequested) { }
-                }
-            }
-            catch (OperationCanceledException) when (wait.IsCancellationRequested)
-            {
-                SetStatus("연결 대기 종료", "VCClient가 준비되면 연결 확인을 눌러 주세요. 최초 실행은 더 오래 걸릴 수 있습니다.");
-            }
-            catch (Win32Exception)
-            {
-                SetStatus("VCClient를 실행할 수 없습니다", "압축이 모두 풀렸는지 확인한 뒤 실행 파일을 다시 선택해 주세요.");
-            }
-        });
-        engineWait = null;
-        UpdateControls();
-    }
-
-    private void CancelWait_Click(object sender, RoutedEventArgs e) => engineWait?.Cancel();
-
-    private void PersistSettings()
-    {
-        if (saveSettings)
-        {
-            settings.TrySave();
-        }
-    }
-
-    private async void Import_Click(object sender, RoutedEventArgs e)
-    {
-        if (engine is null || engineInfo?.FreeSlots.FirstOrDefault(-1) is not >= 0)
-        {
-            return;
-        }
-
-        var dialog = new OpenFileDialog { Title = "RVC 모델 추가", Filter = "RVC ONNX 모델 (*.onnx)|*.onnx", CheckFileExists = true };
-        if (dialog.ShowDialog(this) != true)
-        {
-            return;
-        }
-
-        await RunAsync("모델 추가 중", async () =>
-        {
-            var info = await engine.GetInfoAsync();
-            ApplyInfo(info);
-            var slot = info.FreeSlots.FirstOrDefault(-1);
-            if (info.AudioRequested || slot < 0)
-            {
-                throw new InvalidDataException("변조를 중지하고 VCClient에 빈 슬롯이 있는지 확인해 주세요.");
-            }
-
-            ApplyInfo(await engine.ImportModelAsync(dialog.FileName, slot), slot);
-            SetReadyStatus();
-        });
-    }
-
-    private async void Toggle_Click(object sender, RoutedEventArgs e) => await ToggleAsync();
-
-    protected override async void OnPreviewKeyDown(KeyEventArgs e)
-    {
-        base.OnPreviewKeyDown(e);
-        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control && ToggleButton.IsEnabled)
-        {
-            e.Handled = true;
-            if (!e.IsRepeat)
-            {
-                await ToggleAsync();
-            }
-        }
-    }
-
-    private async Task ToggleAsync()
-    {
-        if (busy)
-        {
-            return;
-        }
-
-        if (ownsAudio)
-        {
-            await RunAsync("변조 중지 중", async () =>
-            {
-                await StopOwnedAudioAsync();
-                SetReadyStatus();
-            });
-            return;
-        }
-
-        if (engine is null || Characters.SelectedItem is not ModelSlot model
-            || InputDevice.SelectedItem is not AudioDevice input || OutputDevice.SelectedItem is not AudioDevice output)
-        {
-            return;
-        }
-
-        var monitor = MonitorDevice.SelectedItem as AudioDevice;
-        if (monitor?.Index == output.Index)
-        {
-            SetStatus("오디오 장치를 확인해 주세요", "별도 미리 듣기를 끄거나 출력과 다른 장치를 선택해 주세요.");
-            return;
-        }
-
-        await RunAsync("변조 준비 중", async () =>
-        {
-            var info = await engine.GetInfoAsync();
-            if (info.AudioRequested)
-            {
-                ApplyInfo(info);
-                throw new InvalidDataException("VCClient에서 기존 변조를 중지한 뒤 새로고침을 눌러 주세요.");
-            }
-
-            await engine.SetModelAsync(model.SlotIndex);
-            await engine.ConfigureAudioAsync(input, output, monitor);
-            await StartOwnedAudioAsync();
-            SetActiveStatus(model);
-        });
-    }
-
-    private async void Character_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (refreshingSelections || busy)
-        {
-            return;
-        }
-        if (engine is not null && ownsAudio && Characters.SelectedItem is ModelSlot model)
-        {
-            await RunAsync("캐릭터 전환 중", async () =>
-            {
-                await StopOwnedAudioAsync();
-                await engine.SetModelAsync(model.SlotIndex);
-                await StartOwnedAudioAsync();
-                SetActiveStatus(model);
-            });
-        }
-        else if (engineInfo is { AudioRequested: false })
-        {
-            SetReadyStatus();
-        }
-        UpdateControls();
+        StopLocal();
+        RefreshDevices((Microphone.SelectedItem as LocalAudioDevice)?.Label);
     }
 
     private void Device_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (!refreshingSelections && !busy && StatusTitle is not null)
-        {
-            if (engineInfo is { AudioRequested: false } && !ownsAudio)
-            {
-                SetReadyStatus();
-            }
-            UpdateControls();
-        }
-    }
-
-    private void ApplyInfo(EngineInfo? info, int? selectSlot = null)
-    {
-        var lastSlot = (Characters.SelectedItem as ModelSlot)?.SlotIndex;
-        var lastInput = (InputDevice.SelectedItem as AudioDevice)?.Index;
-        var lastOutput = (OutputDevice.SelectedItem as AudioDevice)?.Index;
-        var lastMonitor = (MonitorDevice.SelectedItem as AudioDevice)?.Index;
-
-        engineInfo = info;
-        refreshingSelections = true;
-        try
-        {
-            Characters.ItemsSource = info?.Models;
-            Characters.SelectedItem = info?.Models.FirstOrDefault(model => model.SlotIndex == (selectSlot ?? lastSlot ?? info.SelectedSlot))
-                ?? info?.Models.FirstOrDefault();
-            InputDevice.ItemsSource = info?.InputDevices;
-            InputDevice.SelectedItem = info?.InputDevices.FirstOrDefault(device => device.Index == (lastInput ?? info.InputId));
-            OutputDevice.ItemsSource = info?.OutputDevices;
-            OutputDevice.SelectedItem = info?.OutputDevices.FirstOrDefault(device => device.Index == (lastOutput ?? info.OutputId));
-
-            AudioDevice[] monitors = info is null ? [] : [MonitorOff, .. info.OutputDevices];
-            MonitorDevice.ItemsSource = monitors;
-            MonitorDevice.SelectedItem = monitors.FirstOrDefault(device => device.Index == (lastMonitor ?? info?.MonitorId)) ?? monitors.FirstOrDefault();
-        }
-        finally
-        {
-            refreshingSelections = false;
-        }
-    }
-
-    private async Task StartOwnedAudioAsync()
-    {
-        // A timed-out request may still reach VCClient. Keep Stop available until the engine confirms it.
-        ownsAudio = true;
-        stopUnconfirmed = true;
-        await engine!.SetRunningAsync(true);
-        stopUnconfirmed = false;
-    }
-
-    private async Task StopOwnedAudioAsync()
-    {
-        stopUnconfirmed = true;
-        await engine!.SetRunningAsync(false);
-        ownsAudio = false;
-        stopUnconfirmed = false;
-    }
-
-    private async Task RunAsync(string action, Func<Task> work)
-    {
-        busy = true;
-        SetStatus(action, "");
-        UpdateControls();
-        try
-        {
-            await work();
-        }
-        catch (Exception ex)
-        {
-            if (stopUnconfirmed)
-            {
-                SetStatus("오디오 상태 확인 필요", "변조 중지를 다시 눌러 주세요. 엔진 연결이 끊겼다면 VCClient에서 직접 중지해 주세요.");
-            }
-            else
-            {
-                var detail = ex switch
-                {
-                    HttpRequestException or OperationCanceledException => "VCClient v2가 HTTP 모드로 실행 중인지, 포트가 맞는지 확인해 주세요.",
-                    InvalidDataException => ex.Message,
-                    UnauthorizedAccessException or IOException => "모델 파일을 읽지 못했습니다. 파일 위치와 접근 권한을 확인해 주세요.",
-                    _ => "VCClient 콘솔과 앱에 선택한 모델 및 장치를 확인해 주세요."
-                };
-                SetStatus("요청을 완료하지 못했습니다", detail);
-            }
-        }
-        finally
-        {
-            busy = false;
-            UpdateControls();
-        }
-    }
-
-    private void SetOfflineStatus() => SetStatus("VCClient 연결이 필요합니다", "VCClient를 실행하면 캐릭터와 오디오 장치를 선택할 수 있습니다.");
-
-    private void SetReadyStatus()
-    {
-        if (engineInfo?.Models.Length is not > 0)
-        {
-            SetStatus("캐릭터 모델을 추가하세요", "모델 추가에서 원하는 캐릭터의 RVC ONNX 파일을 선택하세요.");
-        }
-        else if (InputDevice.SelectedItem is not AudioDevice || OutputDevice.SelectedItem is not AudioDevice)
-        {
-            SetStatus("오디오 장치를 선택하세요", "마이크와 변조 음성을 들을 헤드폰을 선택하세요.");
-        }
-        else if (HasDuplicateOutput())
-        {
-            SetStatus("출력 장치가 겹칩니다", "별도 미리 듣기를 끄거나 다른 장치를 선택하세요.");
-        }
-        else
-        {
-            SetStatus("변조 준비 완료", "변조 시작을 누르거나 Ctrl + Enter를 누르세요.");
-        }
-    }
-
-    private bool HasDuplicateOutput() => OutputDevice.SelectedItem is AudioDevice output
-        && MonitorDevice.SelectedItem is AudioDevice monitor && monitor.Index == output.Index;
-
-    private void SetActiveStatus(ModelSlot model) => SetStatus($"변조 켜짐 · {model.Label}",
-        "말해 보세요. 목록에서 캐릭터를 바꾸거나 Ctrl + Enter로 중지할 수 있습니다.");
-
-    private void SetStatus(string title, string detail)
-    {
-        StatusTitle.Text = title;
-        StatusDetail.Text = detail;
-    }
-
-    private void UpdateControls()
-    {
-        var connected = engineInfo is not null;
-        var externalAudio = !ownsAudio && engineInfo?.AudioRequested == true;
-        var canConfigure = connected && !busy && !ownsAudio && !externalAudio;
-        EngineDot.Fill = connected ? ConnectedColor : DisconnectedColor;
-        EngineState.Text = connected ? "엔진 연결됨" : "엔진 연결 안 됨";
-        SetupToggle.Content = SetupPanel.Visibility == Visibility.Visible ? "설정 접기" : "연결 설정";
-        SetupToggle.IsEnabled = !busy;
-        SetupHint.Text = connected ? "포트를 변경하거나 장치 목록을 다시 불러올 수 있습니다."
-            : "VCClient를 처음 사용한다면 패키지를 받아 압축을 푼 뒤, 실행 버튼에서 start_http.bat을 선택하세요.";
-        Port.IsEnabled = !busy && !ownsAudio;
-        ConnectButton.IsEnabled = Port.IsEnabled;
-        ConnectButton.Content = connected ? "장치 새로고침" : "연결 확인";
-        DownloadEngine.IsEnabled = LaunchEngine.IsEnabled = ChooseEngine.IsEnabled = Port.IsEnabled;
-        CancelWait.Visibility = busy && engineWait is not null ? Visibility.Visible : Visibility.Collapsed;
-        BusyProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        ImportButton.IsEnabled = canConfigure && engineInfo!.FreeSlots.Length > 0;
-        Characters.IsEnabled = connected && !busy && !externalAudio && !stopUnconfirmed;
-        InputDevice.IsEnabled = OutputDevice.IsEnabled = MonitorDevice.IsEnabled = canConfigure;
-        ModelCount.Text = connected ? $"등록된 캐릭터 {Characters.Items.Count}개" : "RVC 음성 모델";
-        EmptyModelTitle.Text = connected ? "아직 캐릭터가 없습니다" : "엔진에 연결해 주세요";
-        EmptyModels.Text = connected ? "모델 추가에서 사용할 캐릭터의 ONNX 파일을 선택하세요."
-            : "VCClient에 연결하면 등록된 캐릭터를 여기에서 고를 수 있습니다.";
-        EmptyModelPanel.Visibility = Characters.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Characters.Visibility = Characters.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        AudioGuide.Text = !connected ? "엔진에 연결하면 이 PC의 마이크와 출력 장치가 표시됩니다."
-            : HasDuplicateOutput() ? "출력과 별도 미리 듣기에 서로 다른 장치를 선택하세요."
-            : "출력을 헤드폰으로 설정하면 변조된 음성을 바로 들을 수 있습니다.";
-        ToggleButton.Content = ownsAudio ? "변조 중지" : "변조 시작";
-        ToggleButton.Background = ownsAudio ? Brushes.MistyRose : StartColor;
-        ToggleButton.IsEnabled = !busy && (ownsAudio || (canConfigure && Characters.SelectedItem is ModelSlot
-            && InputDevice.SelectedItem is AudioDevice && OutputDevice.SelectedItem is AudioDevice && !HasDuplicateOutput()));
-    }
-
-    protected override async void OnClosing(CancelEventArgs e)
-    {
-        base.OnClosing(e);
-        if (e.Cancel || closing)
+        if (!devicesLoaded || readingDevices)
         {
             return;
         }
-
-        if (busy || ownsAudio)
+        if (ReferenceEquals(sender, Destination) && Destination.SelectedItem is LocalAudioDevice destination)
         {
-            e.Cancel = true;
-            if (busy)
-            {
-                engineWait?.Cancel();
-                return;
-            }
+            if (IsCableMode) cableDestination = destination.Label;
+            else previewDestination = destination.Label;
+        }
+        var wasRunning = session is not null;
+        if (session is not null)
+        {
+            StopLocal();
+        }
+        ShowReady();
+        if (wasRunning && VoiceCards.IsEnabled)
+        {
+            ShowStatus("오디오 장치를 변경했습니다", "사진을 누르면 새 장치로 변조가 시작됩니다.");
+        }
+    }
 
-            await RunAsync("오디오 연결 종료 중", StopOwnedAudioAsync);
-            if (!ownsAudio || MessageBox.Show(this,
-                "앱에서 변조가 중지됐는지 확인할 수 없습니다. 창을 닫은 뒤 VCClient에서 오디오를 중지해 주세요. 창을 닫을까요?",
-                "오디오 상태 확인 필요", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
-            {
-                closing = true;
-                Close();
-            }
+    private void Volume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) => session?.SetVolume((float)e.NewValue);
+
+    private void OpenAi_Click(object sender, RoutedEventArgs e)
+    {
+        StopLocal();
+        ShowReady();
+        new RvcWindow { Owner = this }.ShowDialog();
+    }
+
+    private void Stop_Click(object sender, RoutedEventArgs e) => StopAndShowReady();
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        base.OnPreviewKeyDown(e);
+        if (e.Key == Key.Escape && session is not null)
+        {
+            e.Handled = true;
+            StopAndShowReady();
         }
     }
 
     protected override void OnClosed(EventArgs e)
     {
-        engine?.Dispose();
-        engineProcess?.Dispose();
+        StopLocal();
+        if (devicesLoaded)
+        {
+            var settings = UserSettings.Read() with
+            {
+                LocalInput = (Microphone.SelectedItem as LocalAudioDevice)?.Label,
+                LocalOutput = previewDestination,
+                LocalCableOutput = cableDestination,
+                OutputVolume = OutputVolume.Value
+            };
+            settings.TrySave();
+        }
         base.OnClosed(e);
+    }
+
+    private void StopAndShowReady()
+    {
+        StopLocal();
+        ShowReady();
+    }
+
+    private void StopLocal()
+    {
+        if (session is { } previous)
+        {
+            session = null;
+            previous.Stopped -= Session_Stopped;
+            try { previous.Dispose(); }
+            catch (MmException) { }
+        }
+        meter.Stop();
+        InputMeter.Value = 0;
+        MeterPanel.Visibility = Visibility.Collapsed;
+        StopButton.IsEnabled = false;
+        foreach (var card in cards) card.IsActive = false;
+    }
+
+    private string? UpdateModeGuide()
+    {
+        var cableMode = IsCableMode;
+        var destination = Destination.SelectedItem as LocalAudioDevice;
+        var receiver = cableMode && destination is not null ? AudioRouting.GetCableReceiver(destination.Label) : null;
+        CableGuide.Visibility = cableMode ? Visibility.Visible : Visibility.Collapsed;
+        DestinationLabel.Content = cableMode ? "Voice Change 출력 (가상 케이블)" : "헤드폰 출력";
+        VoiceCards.IsEnabled = Microphone.SelectedItem is LocalAudioDevice && destination is not null
+            && (!cableMode || receiver is not null);
+
+        if (cableMode)
+        {
+            GetCableButton.Visibility = receiver is null ? Visibility.Visible : Visibility.Collapsed;
+            CableGuideTitle.Text = receiver is null ? "가상 오디오 케이블을 연결하세요" : "가상 케이블을 찾았습니다";
+            CableOutputStep.Text = receiver is null
+                ? "VB-CABLE을 설치하고 Windows를 다시 시작한 뒤 ‘장치 다시 찾기’를 누르세요."
+                : "Voice Change 출력에 가상 케이블을 선택했습니다. 케이블이 여러 개면 아래에서 바꿀 수 있습니다.";
+            CableInputStep.Text = $"디스코드 사용자 설정 → 음성 및 비디오 → 입력 장치에서 ‘{receiver ?? "CABLE Output"}’을 선택하세요. 게임에서도 같은 입력 장치를 고르세요.";
+        }
+        return receiver;
+    }
+
+    private void ShowReady()
+    {
+        var receiver = UpdateModeGuide();
+        if (IsCableMode && receiver is null)
+        {
+            ShowStatus("가상 케이블 설정이 필요합니다", "위의 연결 안내를 따라 장치를 설정하면 사진을 누를 수 있습니다.");
+        }
+        else if (!VoiceCards.IsEnabled)
+        {
+            ShowStatus("오디오 장치를 연결하세요", "Windows에서 마이크와 출력을 연결한 뒤 장치를 새로고침하세요.");
+        }
+        else if (IsCableMode)
+        {
+            ShowStatus("사진을 눌러 시작하세요", $"디스코드·게임에서 마이크를 ‘{receiver}’으로 선택하세요.");
+        }
+        else
+        {
+            ShowStatus("사진을 눌러 시작하세요", "변조된 목소리를 선택한 헤드폰에서 들을 수 있습니다.");
+        }
+    }
+
+    private void ShowActive(VoiceCard active)
+    {
+        foreach (var card in cards) card.IsActive = ReferenceEquals(card, active);
+        MeterPanel.Visibility = Visibility.Visible;
+        StopButton.IsEnabled = true;
+        ShowStatus($"변조 중 · {active.Preset.Title}", IsCableMode
+            ? "변조된 음성을 가상 케이블로 보내고 있습니다. Esc로 중지할 수 있습니다."
+            : "다른 사진을 눌러 목소리를 바꾸거나 Esc로 중지할 수 있습니다.");
+    }
+
+    private void ShowStatus(string title, string detail)
+    {
+        StatusTitle.Text = title;
+        StatusDetail.Text = detail;
+    }
+
+    private sealed record CategoryOption(string Label, VoiceCategory? Category);
+}
+
+internal sealed class VoiceCard(VoicePreset preset, ImageSource portrait) : INotifyPropertyChanged
+{
+    private bool active;
+
+    public VoicePreset Preset { get; } = preset;
+    public ImageSource Portrait { get; } = portrait;
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public bool IsActive
+    {
+        get => active;
+        set
+        {
+            if (active == value) return;
+            active = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsActive)));
+        }
     }
 }

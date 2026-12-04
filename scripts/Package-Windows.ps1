@@ -27,6 +27,18 @@ try {
     $fileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($executable).FileVersion
     if ($fileVersion -ne "$version.0") { throw "Unexpected executable version: $fileVersion" }
 
+    $bundle = Join-Path $work.FullName 'bundle'
+    dotnet publish $project -c Release -r win-x64 --self-contained true -p:DebugType=None `
+        -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
+        "-p:RestorePackagesPath=$restore" -o $bundle | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Single-executable Windows publish failed.' }
+    $bundleFiles = @(Get-ChildItem -LiteralPath $bundle -Force)
+    if ($bundleFiles.Count -ne 1 -or $bundleFiles[0].Name -ne 'VoiceChange.exe' -or $bundleFiles[0].PSIsContainer -or
+        [System.Diagnostics.FileVersionInfo]::GetVersionInfo($bundleFiles[0].FullName).FileVersion -ne "$version.0") {
+        throw 'The bundled output must contain a single VoiceChange.exe at the requested version.'
+    }
+
+    $docs = [System.IO.Directory]::CreateDirectory((Join-Path $bundle 'Guide')).FullName
     $dependencies = Get-Content -LiteralPath (Join-Path $publish 'VoiceChange.deps.json') -Raw | ConvertFrom-Json -AsHashtable
     $coreLicense = $null
     foreach ($pack in @('Microsoft.NETCore.App.Runtime.win-x64', 'Microsoft.WindowsDesktop.App.Runtime.win-x64')) {
@@ -37,7 +49,7 @@ try {
         $packFiles = Get-ChildItem -LiteralPath $packDirectory -File -Recurse
         $license = $packFiles | Where-Object { $_.Name -match '^licen[cs]e(?:\..+)?$' } | Select-Object -First 1
         $notices = $packFiles | Where-Object { $_.Name -match '^third[-_ ]?party[-_ ]?notices?(?:\..+)?$' } | Select-Object -First 1
-        $noticesDirectory = [System.IO.Directory]::CreateDirectory((Join-Path $publish 'licenses' $pack)).FullName
+        $noticesDirectory = [System.IO.Directory]::CreateDirectory((Join-Path $docs 'licenses' $pack)).FullName
         if ($pack -like 'Microsoft.NETCore.*') {
             if (!$license -or !$notices) { throw "Missing license or third-party notices for $pack." }
             $coreLicense = $license.FullName
@@ -59,11 +71,20 @@ try {
         }
     }
 
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../README.md') -Destination (Join-Path $publish 'README.md')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../README.md') -Destination (Join-Path $docs 'README.md')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../licenses/NAudio.txt') -Destination (Join-Path $docs 'licenses/NAudio.txt')
     $zipName = "VoiceChange-v$version-windows-x64.zip"
     $temporaryZip = Join-Path $work.FullName $zipName
-    [System.IO.Compression.ZipFile]::CreateFromDirectory($publish, $temporaryZip,
-        [System.IO.Compression.CompressionLevel]::Optimal, $true)
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($bundle, $temporaryZip,
+        [System.IO.Compression.CompressionLevel]::Optimal, $false)
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($temporaryZip)
+    try {
+        $rootFiles = @($archive.Entries | Where-Object { $_.Name -ne '' -and $_.FullName -notmatch '[/\\]' })
+        if ($rootFiles.Count -ne 1 -or $rootFiles[0].Name -ne 'VoiceChange.exe') {
+            throw 'VoiceChange.exe must be the only file beside the Guide folder.'
+        }
+    }
+    finally { $archive.Dispose() }
 
     $hash = (Get-FileHash -LiteralPath $temporaryZip -Algorithm SHA256).Hash.ToLowerInvariant()
     $zipPath = Join-Path $destination $zipName

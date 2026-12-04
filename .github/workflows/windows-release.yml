@@ -2,7 +2,7 @@ name: Windows package
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'feat/**']
   push:
     branches: [main]
   workflow_dispatch:
@@ -23,6 +23,9 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
+      - name: Test local voice effects
+        shell: pwsh
+        run: dotnet run --project tests/VoiceChange.AudioSmoke/VoiceChange.AudioSmoke.csproj -c Release
       - name: Build and package Windows x64
         id: pack
         shell: pwsh
