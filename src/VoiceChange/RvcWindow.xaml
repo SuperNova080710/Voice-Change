@@ -68,7 +68,7 @@
             </Grid.ColumnDefinitions>
             <StackPanel VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="AI 음성 모델" FontSize="32" FontWeight="Bold" />
+                    <TextBlock x:Name="Heading" Text="AI 음성 모델" FontSize="32" FontWeight="Bold" />
                     <TextBlock x:Name="VersionLabel" Margin="12,0,0,5" FontSize="12" VerticalAlignment="Bottom"
                                Foreground="{StaticResource Muted}" />
                 </StackPanel>

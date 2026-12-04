@@ -183,7 +183,9 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Button x:Name="CharacterButton" Click="Voice_Click" Margin="0,0,10,7" Cursor="Hand" Foreground="#F8F6FF"
+                                  <StackPanel Margin="0,0,10,10">
+                                    <Button x:Name="CharacterButton" Click="Voice_Click" Cursor="Hand" Foreground="#F8F6FF"
+                                            IsEnabled="{Binding CanStart}"
                                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                                             AutomationProperties.Name="{Binding Preset.Title}" AutomationProperties.HelpText="{Binding Preset.Description}">
                                         <Button.Template>
@@ -211,7 +213,25 @@
                                                        Foreground="{StaticResource SecondaryText}" Margin="0,3,0,0" />
                                         </StackPanel>
                                     </Button>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <Button Content="▶" Click="Preview_Click" Padding="8,3" Style="{StaticResource QuietButton}"
+                                                ToolTip="샘플 미리 듣기" AutomationProperties.Name="{Binding Preset.Title, StringFormat='{}{0} 샘플 미리 듣기'}" />
+                                        <Button Content="⋯" Click="VoiceOptions_Click" Padding="8,3" Margin="4,0,0,0" Style="{StaticResource QuietButton}"
+                                                ToolTip="캐릭터 음성 설정" AutomationProperties.Name="{Binding Preset.Title, StringFormat='{}{0} 음성 설정'}">
+                                            <Button.ContextMenu>
+                                                <ContextMenu Placement="Bottom" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                                    <MenuItem Header="미리 듣기 파일 선택" Click="ChoosePreview_Click" />
+                                                    <MenuItem Header="AI 모델 연결" Click="LinkModel_Click" />
+                                                    <MenuItem Header="AI 모델 연결 해제" Click="UnlinkModel_Click" IsEnabled="{Binding HasManualModel}" />
+                                                </ContextMenu>
+                                            </Button.ContextMenu>
+                                        </Button>
+                                    </StackPanel>
+                                  </StackPanel>
                                     <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding HasModel}" Value="True">
+                                            <Setter TargetName="CharacterButton" Property="ToolTip" Value="연결된 AI 모델로 음성 변조" />
+                                        </DataTrigger>
                                         <DataTrigger Binding="{Binding IsActive}" Value="True">
                                             <Setter TargetName="PortraitFrame" Property="Stroke" Value="#D3BCFF" />
                                             <Setter TargetName="CharacterButton" Property="AutomationProperties.ItemStatus" Value="사용 중" />
