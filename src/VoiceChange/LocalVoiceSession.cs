@@ -4,8 +4,6 @@ using NAudio.Wave;
 
 namespace VoiceChange;
 
-internal sealed record LocalAudioDevice(int Number, string Label);
-
 internal sealed class LocalVoiceSession : IDisposable
 {
     private static readonly WaveFormat Format = new(48000, 16, 1);
@@ -33,13 +31,11 @@ internal sealed class LocalVoiceSession : IDisposable
 
     public event EventHandler<StoppedEventArgs>? Stopped;
 
-    public static LocalAudioDevice[] GetInputs() => WaveIn.DeviceCount == 0 ? [] :
-        [new(-1, "Windows 기본 마이크"), .. Enumerable.Range(0, WaveIn.DeviceCount)
-            .Select(number => new LocalAudioDevice(number, WaveIn.GetCapabilities(number).ProductName))];
+    public static LocalAudioDevice[] GetInputs() => Enumerable.Range(0, WaveIn.DeviceCount)
+        .Select(number => new LocalAudioDevice(number, WaveIn.GetCapabilities(number).ProductName)).ToArray();
 
-    public static LocalAudioDevice[] GetOutputs() => WaveOut.DeviceCount == 0 ? [] :
-        [new(-1, "Windows 기본 출력"), .. Enumerable.Range(0, WaveOut.DeviceCount)
-            .Select(number => new LocalAudioDevice(number, WaveOut.GetCapabilities(number).ProductName))];
+    public static LocalAudioDevice[] GetOutputs() => Enumerable.Range(0, WaveOut.DeviceCount)
+        .Select(number => new LocalAudioDevice(number, WaveOut.GetCapabilities(number).ProductName)).ToArray();
 
     public void Start()
     {

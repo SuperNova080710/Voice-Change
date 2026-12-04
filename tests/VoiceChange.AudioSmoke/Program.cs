@@ -29,6 +29,26 @@ Require(buffer.Skip(5000).All(sample => Math.Abs(sample) < 0.0001), "Output shou
 
 Console.WriteLine($"Local audio presets passed. Bright {brightFrequency} Hz, low {lowFrequency} Hz, robot modulation and mute verified.");
 
+var speakers = new LocalAudioDevice(0, "Speakers (Realtek)");
+var headphones = new LocalAudioDevice(1, "Headphones (USB)");
+var cable = new LocalAudioDevice(2, "CABLE Input (VB-Audio Virtual C");
+var cableA = new LocalAudioDevice(3, "CABLE-A Input (VB-Audio Cable A");
+var longCableName = new LocalAudioDevice(4, "VB-Audio Virtual Cable Input");
+var outputs = new[] { new LocalAudioDevice(-1, "Windows default"), speakers, headphones, cable, cableA, longCableName };
+var previewDestinations = AudioRouting.GetDestinations(outputs, cableMode: false);
+var cableDestinations = AudioRouting.GetDestinations(outputs, cableMode: true);
+Require(previewDestinations.SequenceEqual(new[] { speakers, headphones }), "Preview should exclude VB-CABLE and the system mapper.");
+Require(cableDestinations.SequenceEqual(new[] { cable, cableA, longCableName }), "Game mode should only list recognized cable endpoints.");
+Require(AudioRouting.GetDestinations([speakers, headphones], cableMode: true).Length == 0, "Game mode must not fall back to speakers.");
+Require(AudioRouting.PickDestination(previewDestinations, null, cableMode: false) == headphones, "Prefer an available headset.");
+Require(AudioRouting.PickDestination(cableDestinations, cableA.Label, cableMode: true) == cableA, "Preserve the selected cable.");
+Require(AudioRouting.GetCableReceiver(cable.Label) == "CABLE Output" && AudioRouting.GetCableReceiver(cableA.Label) == "CABLE-A Output"
+    && AudioRouting.GetCableReceiver(longCableName.Label) == "CABLE Output", "Show the paired recording endpoint, including when WinMM truncates the label.");
+var microphone = new LocalAudioDevice(1, "Microphone (USB)");
+Require(AudioRouting.GetMicrophones([microphone, new(2, "CABLE-A Output (VB-Audio Cable A")]).SequenceEqual([microphone]),
+    "Do not select the cable return as the source microphone.");
+Console.WriteLine("Audio routing passed. Headphone selection, VB-CABLE detection, and paired input names verified.");
+
 void ReadEffect()
 {
     Require(effect.Read(buffer) == buffer.Length, "Unexpected number of samples.");

@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace VoiceChange;
 
 internal sealed record UserSettings(int Port = 18888, string? EngineLauncher = null,
-    string? LocalInput = null, string? LocalOutput = null, double OutputVolume = 0.3)
+    string? LocalInput = null, string? LocalOutput = null, double OutputVolume = 0.3, string? LocalCableOutput = null)
 {
     private static readonly string SettingsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VoiceChange", "settings.json");

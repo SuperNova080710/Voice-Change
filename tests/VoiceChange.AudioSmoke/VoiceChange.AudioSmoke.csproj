@@ -9,5 +9,6 @@
     <PackageReference Include="NAudio.Core" Version="3.3.0" />
     <Compile Include="../../src/VoiceChange/VoicePresets.cs" Link="VoicePresets.cs" />
     <Compile Include="../../src/VoiceChange/LocalVoiceEffect.cs" Link="LocalVoiceEffect.cs" />
+    <Compile Include="../../src/VoiceChange/AudioRouting.cs" Link="AudioRouting.cs" />
   </ItemGroup>
 </Project>

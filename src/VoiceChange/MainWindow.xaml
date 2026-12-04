@@ -44,6 +44,33 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="ModeChoice" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#F8F6FF" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="ChoiceSurface" CornerRadius="10" Background="#242236" BorderBrush="Transparent"
+                                BorderThickness="2" Padding="12,9">
+                            <DockPanel>
+                                <Ellipse x:Name="SelectionDot" Width="10" Height="10" Margin="0,0,9,0" VerticalAlignment="Center"
+                                         Fill="#504761" />
+                                <ContentPresenter VerticalAlignment="Center" />
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ChoiceSurface" Property="Background" Value="#322A48" /></Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="ChoiceSurface" Property="BorderBrush" Value="#BD9CF5" />
+                                <Setter TargetName="ChoiceSurface" Property="Background" Value="#392D54" />
+                                <Setter TargetName="SelectionDot" Property="Fill" Value="#E2C9FF" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ChoiceSurface" Property="BorderBrush" Value="White" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Grid Margin="24,18,24,18">
@@ -64,81 +91,144 @@
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
-                <TextBlock Text="어떤 목소리로 말할까요?" FontSize="29" FontWeight="Bold" />
-                <TextBlock Text="사진을 누르면 마이크 음성이 바로 바뀝니다." FontSize="14" Foreground="{StaticResource SecondaryText}" Margin="0,5,0,13" />
-                <ItemsControl x:Name="VoiceCards">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Button Click="Voice_Click" Margin="0,0,10,0" Cursor="Hand" Foreground="#F8F6FF"
-                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                                    AutomationProperties.Name="{Binding Preset.Title}" AutomationProperties.HelpText="{Binding Preset.Description}">
-                                <Button.Template>
-                                    <ControlTemplate TargetType="Button">
-                                        <Border x:Name="CardFrame" CornerRadius="14" Background="#2A263C"
-                                                BorderThickness="2" BorderBrush="Transparent" Padding="2">
-                                            <ContentPresenter />
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="CardFrame" Property="BorderBrush" Value="#9989BD" /></Trigger>
-                                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="CardFrame" Property="Opacity" Value="0.78" /></Trigger>
-                                            <DataTrigger Binding="{Binding IsActive}" Value="True"><Setter TargetName="CardFrame" Property="BorderBrush" Value="#D3BCFF" /></DataTrigger>
-                                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="CardFrame" Property="BorderBrush" Value="White" /></Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </Button.Template>
-                                <Grid>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="198" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <Border CornerRadius="10,10,0,0">
-                                        <Border.Background><ImageBrush ImageSource="{Binding Portrait}" Stretch="UniformToFill" /></Border.Background>
-                                    </Border>
-                                    <Border x:Name="ActiveLabel" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
-                                            Background="#F3E9FF" CornerRadius="7" Padding="8,4" Visibility="Collapsed">
-                                        <TextBlock Text="사용 중" Foreground="#2A164B" FontWeight="Bold" FontSize="11" />
-                                    </Border>
-                                    <StackPanel Grid.Row="1" Margin="12,9,12,11">
-                                        <TextBlock Text="{Binding Preset.Title}" FontSize="17" FontWeight="Bold" />
-                                        <TextBlock Text="{Binding Preset.Description}" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,0" />
-                                    </StackPanel>
-                                </Grid>
-                            </Button>
-                            <DataTemplate.Triggers>
-                                <DataTrigger Binding="{Binding IsActive}" Value="True"><Setter TargetName="ActiveLabel" Property="Visibility" Value="Visible" /></DataTrigger>
-                            </DataTemplate.Triggers>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-
-                <Border Background="#242236" CornerRadius="13" Margin="0,12,10,0" Padding="13,10">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="110" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Margin="0,0,11,0">
-                            <Label Content="마이크" Padding="0" Foreground="#F8F6FF" Target="{Binding ElementName=Microphone}" />
-                            <ComboBox x:Name="Microphone" SelectionChanged="Device_Changed" AutomationProperties.Name="마이크" />
+                <UniformGrid Columns="2" Margin="0,0,0,14">
+                    <RadioButton x:Name="PreviewMode" GroupName="OutputMode" IsChecked="True" Checked="Mode_Changed"
+                                 Style="{StaticResource ModeChoice}" Margin="0,0,10,0" AutomationProperties.Name="헤드폰으로 들어보기">
+                        <StackPanel>
+                            <TextBlock Text="헤드폰으로 들어보기" FontWeight="Bold" />
+                            <TextBlock Text="내가 변조된 목소리를 듣기" Foreground="{StaticResource SecondaryText}" Margin="0,3,0,0" />
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Margin="0,0,11,0">
-                            <Label Content="변조 음성 출력" Padding="0" Foreground="#F8F6FF" Target="{Binding ElementName=Destination}" />
-                            <ComboBox x:Name="Destination" SelectionChanged="Device_Changed" AutomationProperties.Name="변조 음성 출력" />
+                    </RadioButton>
+                    <RadioButton x:Name="CableMode" GroupName="OutputMode" Checked="Mode_Changed"
+                                 Style="{StaticResource ModeChoice}" Margin="0,0,10,0" AutomationProperties.Name="디스코드·게임에 연결하기">
+                        <StackPanel>
+                            <TextBlock Text="디스코드·게임에 연결하기" FontWeight="Bold" />
+                            <TextBlock Text="가상 케이블로 변조 음성 보내기" Foreground="{StaticResource SecondaryText}" Margin="0,3,0,0" />
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Margin="0,0,10,0" VerticalAlignment="Center">
-                            <Label Content="출력 음량" Padding="0" Foreground="#F8F6FF" Target="{Binding ElementName=OutputVolume}" />
-                            <Slider x:Name="OutputVolume" Minimum="0" Maximum="1" Value="0.3" ValueChanged="Volume_Changed"
-                                    Margin="0,7,0,0" SmallChange="0.05" LargeChange="0.1" AutomationProperties.Name="출력 음량" />
-                        </StackPanel>
-                        <Button Grid.Column="3" Content="장치 새로고침" Click="Refresh_Click" Style="{StaticResource QuietButton}"
-                                VerticalAlignment="Bottom" />
-                    </Grid>
+                    </RadioButton>
+                </UniformGrid>
+                <Border x:Name="CableGuide" Visibility="Collapsed" CornerRadius="12" Background="#272438"
+                        Padding="13,11" Margin="0,0,10,14">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,7">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
+                                <Button x:Name="GetCableButton" Content="VB-CABLE 받기" Click="OpenCableDownload_Click" Margin="0,0,6,0"
+                                        Style="{StaticResource QuietButton}" />
+                                <Button Content="장치 다시 찾기" Click="Refresh_Click" Style="{StaticResource QuietButton}" />
+                            </StackPanel>
+                            <TextBlock x:Name="CableGuideTitle" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"
+                                       AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" />
+                        </DockPanel>
+                        <TextBlock x:Name="CableOutputStep" Foreground="{StaticResource SecondaryText}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="CableInputStep" Foreground="#F4EDFF" Margin="0,5,0,0" TextWrapping="Wrap" />
+                        <TextBlock Text="사진을 누른 뒤 디스코드 마이크 테스트에서 확인하세요. 디스코드·게임 출력은 헤드폰으로 설정하세요."
+                                   Foreground="{StaticResource SecondaryText}" Margin="0,5,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
                 </Border>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Margin="0,0,0,10">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Grid.Row" Value="0" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsChecked, ElementName=CableMode}" Value="True">
+                                        <Setter Property="Grid.Row" Value="1" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <TextBlock Text="어떤 목소리로 말할까요?" FontSize="29" FontWeight="Bold" />
+                        <TextBlock Text="사진을 누르면 마이크 음성이 바로 바뀝니다." FontSize="14" Foreground="{StaticResource SecondaryText}" Margin="0,5,0,13" />
+                        <ItemsControl x:Name="VoiceCards">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Click="Voice_Click" Margin="0,0,10,0" Cursor="Hand" Foreground="#F8F6FF"
+                                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                            AutomationProperties.Name="{Binding Preset.Title}" AutomationProperties.HelpText="{Binding Preset.Description}">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="CardFrame" CornerRadius="14" Background="#2A263C"
+                                                        BorderThickness="2" BorderBrush="Transparent" Padding="2">
+                                                    <ContentPresenter />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="CardFrame" Property="BorderBrush" Value="#9989BD" /></Trigger>
+                                                    <Trigger Property="IsPressed" Value="True"><Setter TargetName="CardFrame" Property="Opacity" Value="0.78" /></Trigger>
+                                                    <DataTrigger Binding="{Binding IsActive}" Value="True"><Setter TargetName="CardFrame" Property="BorderBrush" Value="#D3BCFF" /></DataTrigger>
+                                                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="CardFrame" Property="BorderBrush" Value="White" /></Trigger>
+                                                    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="CardFrame" Property="Opacity" Value="0.48" /></Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="198" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <Border CornerRadius="10,10,0,0">
+                                                <Border.Background><ImageBrush ImageSource="{Binding Portrait}" Stretch="UniformToFill" /></Border.Background>
+                                            </Border>
+                                            <Border x:Name="ActiveLabel" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
+                                                    Background="#F3E9FF" CornerRadius="7" Padding="8,4" Visibility="Collapsed">
+                                                <TextBlock Text="사용 중" Foreground="#2A164B" FontWeight="Bold" FontSize="11" />
+                                            </Border>
+                                            <StackPanel Grid.Row="1" Margin="12,9,12,11">
+                                                <TextBlock Text="{Binding Preset.Title}" FontSize="17" FontWeight="Bold" />
+                                                <TextBlock Text="{Binding Preset.Description}" Foreground="{StaticResource SecondaryText}" Margin="0,4,0,0" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsActive}" Value="True"><Setter TargetName="ActiveLabel" Property="Visibility" Value="Visible" /></DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <Border Background="#242236" CornerRadius="13" Margin="0,0,10,12" Padding="13,10">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Grid.Row" Value="1" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsChecked, ElementName=CableMode}" Value="True">
+                                        <Setter Property="Grid.Row" Value="0" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="110" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,11,0">
+                                <Label Content="마이크" Padding="0" Foreground="#F8F6FF" Target="{Binding ElementName=Microphone}" />
+                                <ComboBox x:Name="Microphone" SelectionChanged="Device_Changed" AutomationProperties.Name="마이크" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="0,0,11,0">
+                                <Label x:Name="DestinationLabel" Content="헤드폰 출력" Padding="0" Foreground="#F8F6FF" Target="{Binding ElementName=Destination}" />
+                                <ComboBox x:Name="Destination" SelectionChanged="Device_Changed" AutomationProperties.Name="변조 음성 출력" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="0,0,10,0" VerticalAlignment="Center">
+                                <Label Content="출력 음량" Padding="0" Foreground="#F8F6FF" Target="{Binding ElementName=OutputVolume}" />
+                                <Slider x:Name="OutputVolume" Minimum="0" Maximum="1" Value="0.3" ValueChanged="Volume_Changed"
+                                        Margin="0,7,0,0" SmallChange="0.05" LargeChange="0.1" AutomationProperties.Name="출력 음량" />
+                            </StackPanel>
+                            <Button Grid.Column="3" Content="장치 새로고침" Click="Refresh_Click" Style="{StaticResource QuietButton}"
+                                    VerticalAlignment="Bottom" />
+                        </Grid>
+                    </Border>
+                </Grid>
             </StackPanel>
         </ScrollViewer>
 
