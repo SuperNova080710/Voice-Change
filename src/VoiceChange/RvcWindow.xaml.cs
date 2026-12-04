@@ -23,6 +23,9 @@ public partial class RvcWindow : Window
 
     private readonly Func<int, EngineClient> createEngine;
     private readonly bool saveSettings;
+    private string? characterName;
+    private RvcModelLink? selectedLink;
+    private CharacterPlayback? playback;
     private UserSettings settings;
     private CancellationTokenSource? engineWait;
     private Process? engineProcess;
@@ -40,6 +43,23 @@ public partial class RvcWindow : Window
     }
 
     internal RvcWindow(Func<int, EngineClient> createEngine) : this(createEngine, new UserSettings(), saveSettings: false) { }
+
+    internal RvcWindow(string name, RvcModelLink? link) : this()
+    {
+        characterName = name;
+        selectedLink = link;
+        Heading.Text = $"AI 음성 · {name}";
+        UpdateControls();
+    }
+
+    internal RvcWindow(string name, RvcModelLink link, string inputLabel, string outputLabel, bool cableMode) : this(name, link)
+    {
+        playback = new(inputLabel, outputLabel, cableMode);
+        UpdateControls();
+    }
+
+    internal RvcModelLink? LinkedModel { get; private set; }
+    private bool IsLinking => characterName is not null && playback is null;
 
     private RvcWindow(Func<int, EngineClient> createEngine, UserSettings settings, bool saveSettings)
     {
@@ -68,6 +88,7 @@ public partial class RvcWindow : Window
                 SetOfflineStatus();
             }
         });
+        if (playback is not null && ToggleButton.IsEnabled) await ToggleAsync();
     }
 
     private async void Connect_Click(object sender, RoutedEventArgs e) => await RunAsync("엔진 연결 중", async () =>
@@ -308,6 +329,13 @@ public partial class RvcWindow : Window
             return;
         }
 
+        if (IsLinking && engineInfo is { AudioRequested: false } && Characters.SelectedItem is ModelSlot linked)
+        {
+            LinkedModel = new(linked.SlotIndex, linked.ModelFile);
+            DialogResult = true;
+            return;
+        }
+
         if (ownsAudio)
         {
             await RunAsync("변조 중지 중", async () =>
@@ -338,6 +366,12 @@ public partial class RvcWindow : Window
             {
                 ApplyInfo(info);
                 throw new InvalidDataException("VCClient에서 기존 변조를 중지한 뒤 새로고침을 눌러 주세요.");
+            }
+
+            if (playback is not null && !info.Models.Any(candidate => selectedLink!.Matches(candidate)))
+            {
+                ApplyInfo(info);
+                throw new InvalidDataException("연결했던 모델이 바뀌었습니다. 캐릭터 음성 설정에서 모델을 다시 연결하세요.");
             }
 
             await engine.SetModelAsync(model.SlotIndex);
@@ -394,14 +428,29 @@ public partial class RvcWindow : Window
         try
         {
             Characters.ItemsSource = info?.Models;
-            Characters.SelectedItem = info?.Models.FirstOrDefault(model => model.SlotIndex == (selectSlot ?? lastSlot ?? info.SelectedSlot))
-                ?? info?.Models.FirstOrDefault();
-            InputDevice.ItemsSource = info?.InputDevices;
-            InputDevice.SelectedItem = info?.InputDevices.FirstOrDefault(device => device.Index == (lastInput ?? info.InputId));
-            OutputDevice.ItemsSource = info?.OutputDevices;
-            OutputDevice.SelectedItem = info?.OutputDevices.FirstOrDefault(device => device.Index == (lastOutput ?? info.OutputId));
+            var linked = selectedLink is null ? null : info?.Models.FirstOrDefault(selectedLink.Matches);
+            Characters.SelectedItem = playback is not null ? linked
+                : info?.Models.FirstOrDefault(model => model.SlotIndex == (selectSlot ?? lastSlot))
+                    ?? linked ?? info?.Models.FirstOrDefault(model => model.SlotIndex == info.SelectedSlot)
+                    ?? info?.Models.FirstOrDefault();
 
-            AudioDevice[] monitors = info is null ? [] : [MonitorOff, .. info.OutputDevices];
+            var inputs = info?.InputDevices ?? [];
+            var outputs = info?.OutputDevices ?? [];
+            if (playback is { } route)
+            {
+                inputs = inputs.Where(device => !AudioRouting.IsCableReceiver(device.Name)).ToArray();
+                outputs = outputs.Where(device => (AudioRouting.GetCableReceiver(device.Name) is not null) == route.CableMode).ToArray();
+            }
+            InputDevice.ItemsSource = inputs;
+            OutputDevice.ItemsSource = outputs;
+            InputDevice.SelectedItem = playback is null
+                ? inputs.FirstOrDefault(device => device.Index == (lastInput ?? info?.InputId))
+                : FindEndpoint(inputs, playback.InputLabel);
+            OutputDevice.SelectedItem = playback is null
+                ? outputs.FirstOrDefault(device => device.Index == (lastOutput ?? info?.OutputId))
+                : FindEndpoint(outputs, playback.OutputLabel);
+
+            AudioDevice[] monitors = info is null ? [] : playback is null ? [MonitorOff, .. info.OutputDevices] : [MonitorOff];
             MonitorDevice.ItemsSource = monitors;
             MonitorDevice.SelectedItem = monitors.FirstOrDefault(device => device.Index == (lastMonitor ?? info?.MonitorId)) ?? monitors.FirstOrDefault();
         }
@@ -409,6 +458,16 @@ public partial class RvcWindow : Window
         {
             refreshingSelections = false;
         }
+    }
+
+    private static AudioDevice? FindEndpoint(AudioDevice[] devices, string label)
+    {
+        var matches = devices.Where(device => string.Equals(device.Name, label, StringComparison.OrdinalIgnoreCase)
+            || (label.Length == 31 && device.Name.StartsWith(label, StringComparison.OrdinalIgnoreCase))).ToArray();
+        if (matches.Select(device => device.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1) return matches[0];
+
+        var cable = AudioRouting.GetCableReceiver(label);
+        return cable is null ? null : devices.FirstOrDefault(device => AudioRouting.GetCableReceiver(device.Name) == cable);
     }
 
     private async Task StartOwnedAudioAsync()
@@ -466,6 +525,16 @@ public partial class RvcWindow : Window
 
     private void SetReadyStatus()
     {
+        if (IsLinking && Characters.SelectedItem is ModelSlot)
+        {
+            SetStatus($"{characterName}에 사용할 모델을 선택하세요", "목록에서 모델을 고른 뒤 ‘이 모델 연결’을 누르세요.");
+            return;
+        }
+        if (playback is not null && Characters.SelectedItem is null)
+        {
+            SetStatus("연결했던 AI 모델을 찾을 수 없습니다", "창을 닫고 캐릭터 음성 설정에서 모델을 다시 연결하세요.");
+            return;
+        }
         if (engineInfo?.Models.Length is not > 0)
         {
             SetStatus("캐릭터 모델을 추가하세요", "모델 추가에서 원하는 캐릭터의 RVC ONNX 파일을 선택하세요.");
@@ -513,8 +582,8 @@ public partial class RvcWindow : Window
         DownloadEngine.IsEnabled = LaunchEngine.IsEnabled = ChooseEngine.IsEnabled = Port.IsEnabled;
         CancelWait.Visibility = busy && engineWait is not null ? Visibility.Visible : Visibility.Collapsed;
         BusyProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        ImportButton.IsEnabled = canConfigure && engineInfo!.FreeSlots.Length > 0;
-        Characters.IsEnabled = connected && !busy && !externalAudio && !stopUnconfirmed;
+        ImportButton.IsEnabled = playback is null && canConfigure && engineInfo!.FreeSlots.Length > 0;
+        Characters.IsEnabled = playback is null && connected && !busy && !externalAudio && !stopUnconfirmed;
         InputDevice.IsEnabled = OutputDevice.IsEnabled = MonitorDevice.IsEnabled = canConfigure;
         ModelCount.Text = connected ? $"등록된 캐릭터 {Characters.Items.Count}개" : "RVC 음성 모델";
         EmptyModelTitle.Text = connected ? "아직 캐릭터가 없습니다" : "엔진에 연결해 주세요";
@@ -524,11 +593,12 @@ public partial class RvcWindow : Window
         Characters.Visibility = Characters.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         AudioGuide.Text = !connected ? "엔진에 연결하면 이 PC의 마이크와 출력 장치가 표시됩니다."
             : HasDuplicateOutput() ? "출력과 별도 미리 듣기에 서로 다른 장치를 선택하세요."
+            : playback is { CableMode: true } ? "디스코드의 입력에서 연결된 가상 케이블의 Output 장치를 선택하세요."
             : "출력을 헤드폰으로 설정하면 변조된 음성을 바로 들을 수 있습니다.";
-        ToggleButton.Content = ownsAudio ? "변조 중지" : "변조 시작";
+        ToggleButton.Content = IsLinking ? "이 모델 연결" : ownsAudio ? "변조 중지" : "변조 시작";
         ToggleButton.Background = ownsAudio ? Brushes.MistyRose : StartColor;
-        ToggleButton.IsEnabled = !busy && (ownsAudio || (canConfigure && Characters.SelectedItem is ModelSlot
-            && InputDevice.SelectedItem is AudioDevice && OutputDevice.SelectedItem is AudioDevice && !HasDuplicateOutput()));
+        var canPlay = InputDevice.SelectedItem is AudioDevice && OutputDevice.SelectedItem is AudioDevice && !HasDuplicateOutput();
+        ToggleButton.IsEnabled = !busy && (ownsAudio || (canConfigure && Characters.SelectedItem is ModelSlot && (IsLinking || canPlay)));
     }
 
     protected override async void OnClosing(CancelEventArgs e)
@@ -565,4 +635,6 @@ public partial class RvcWindow : Window
         engineProcess?.Dispose();
         base.OnClosed(e);
     }
+
+    private sealed record CharacterPlayback(string InputLabel, string OutputLabel, bool CableMode);
 }

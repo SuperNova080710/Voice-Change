@@ -34,7 +34,7 @@ internal static class AudioRouting
         return null;
     }
 
-    private static bool IsCableReceiver(string label) => HasDeviceName(label, "CABLE Output")
+    internal static bool IsCableReceiver(string label) => HasDeviceName(label, "CABLE Output")
         || HasDeviceName(label, "VB-Audio Virtual Cable Output")
         || "ABCD".Any(cable => HasDeviceName(label, $"CABLE-{cable} Output"));
 
